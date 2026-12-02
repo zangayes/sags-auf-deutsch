@@ -46,7 +46,24 @@ data class Summary(
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val store = Store(app)
-    val speaker = Speaker(app)
+    val speaker = Speaker(app, store.ttsEngine, store.ttsVoice, store.ttsRate)
+
+    fun chooseEngine(pkg: String) {
+        store.ttsEngine = pkg; store.ttsVoice = null
+        speaker.setEngine(pkg)
+    }
+
+    fun chooseVoice(name: String?) {
+        store.ttsVoice = name
+        speaker.setVoice(name)
+        speaker.speak("Hallo! So klinge ich. Lass es dir schmecken!")
+    }
+
+    fun chooseRate(rate: Float) {
+        store.ttsRate = rate
+        speaker.setRate(rate)
+        speaker.speak("Ich steh gerade total auf dem Schlauch.")
+    }
     private val claude = ClaudeService()
 
     private val builtIn: List<Card> = CardIO.loadBuiltIn(app)
@@ -127,13 +144,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A typed sentence or the alternatives returned by speech recognition. */
-    fun submitTranslation(attempts: List<String>) {
+    /**
+     * A typed sentence, or speech results (most likely first). Speech is graded on the recogniser's
+     * first guess only, so its alternatives can't hide a real mistake; if only an alternative is
+     * exactly right, the answer becomes "close" and the learner decides.
+     */
+    fun submitTranslation(attempts: List<String>, fromSpeech: Boolean = false) {
         val item = current ?: return
         val clean = attempts.map { it.trim() }.filter { it.isNotEmpty() }
         if (clean.isEmpty()) return
-        val res = Matcher.check(clean, item.card.de)
-        // show the recognised alternative that matched best
-        input = clean.maxByOrNull { Matcher.similarity(it, res.best) } ?: clean.first()
+        input = clean.first()
+        var res = Matcher.check(listOf(clean.first()), item.card.de)
+        if (fromSpeech && res.verdict != Verdict.CORRECT && clean.size > 1 &&
+            Matcher.check(clean.drop(1), item.card.de).verdict == Verdict.CORRECT
+        ) res = res.copy(verdict = Verdict.CLOSE)
         match = res
         // close answers: the learner (or Claude) decides whether the difference matters
         counted = when (res.verdict) {

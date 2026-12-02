@@ -46,6 +46,7 @@ import androidx.core.content.ContextCompat
 import com.sags.german.AppViewModel
 import com.sags.german.Screen
 import com.sags.german.ai.ClaudeModels
+import com.sags.german.logic.Speaker
 import com.sags.german.data.Categories
 
 @Composable
@@ -132,11 +133,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             }
 
-            Group("Audio") {
-                Panel(padding = 0.dp) {
-                    SwitchRow("Read answers aloud", "Hear the German after each answer", s.autoSpeak) { s.autoSpeak = it; vm.bump() }
-                }
-            }
+            VoiceSettings(vm)
 
             AiSettings(vm)
 
@@ -230,6 +227,70 @@ private fun AiSettings(vm: AppViewModel) {
             confirmButton = { TextButton(onClick = { vm.deleteCustomCards(); confirmDelete = false }) { Text("Delete", color = acc.bad) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun VoiceSettings(vm: AppViewModel) {
+    val s = vm.store
+    val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val sp = vm.speaker
+    Group("Voice") {
+        Panel(padding = 0.dp) {
+            SwitchRow("Read answers aloud", "Hear the German after each answer", s.autoSpeak) { s.autoSpeak = it; vm.bump() }
+        }
+        if (sp.engines.size > 1) {
+            SmallCaps("Speech engine")
+            Panel(padding = 0.dp) {
+                sp.engines.forEachIndexed { i, (pkg, label) ->
+                    if (i > 0) Hairline()
+                    Row(
+                        Modifier.fillMaxWidth().clickable { vm.chooseEngine(pkg) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        RadioDot(sp.currentEngine == pkg)
+                    }
+                }
+            }
+            Hint("Google's engine usually sounds the most natural.")
+        }
+        SmallCaps("German voice — tap to hear it")
+        Panel(padding = 0.dp) {
+            if (!sp.ready) {
+                Text("Loading voices…", Modifier.padding(16.dp), color = cs.onSurfaceVariant)
+            } else {
+                val options = listOf(null to ("Default" to "Whatever the engine picks")) +
+                    sp.voices.map { it.name to (it.label to it.detail) }
+                options.forEachIndexed { i, (name, texts) ->
+                    if (i > 0) Hairline()
+                    Row(
+                        Modifier.fillMaxWidth().clickable { vm.chooseVoice(name); vm.bump() }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(texts.first, style = MaterialTheme.typography.titleMedium)
+                            Text(texts.second, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        }
+                        RadioDot(s.ttsVoice == name)
+                    }
+                }
+            }
+        }
+        SmallCaps("Speed")
+        val rates = listOf(0.75f, 0.95f, 1.15f)
+        Segmented(
+            rates, rates.minByOrNull { kotlin.math.abs(it - s.ttsRate) }!!,
+            label = { when (it) { 0.75f -> "Slower"; 0.95f -> "Normal"; else -> "Faster" } },
+            onSelect = { vm.chooseRate(it); vm.bump() },
+        )
+        QuietButton(
+            "More voices (Android settings)", { Speaker.openSystemSettings(context) },
+            Modifier.fillMaxWidth(),
+        )
+        Hint("In Android's settings you can switch to Google's engine and download higher-quality German voices.")
     }
 }
 

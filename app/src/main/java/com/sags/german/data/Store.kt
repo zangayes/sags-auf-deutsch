@@ -57,6 +57,19 @@ class Store(context: Context) {
         get() = p.getBoolean("auto_ai", true)
         set(v) = p.edit().putBoolean("auto_ai", v).apply()
 
+    /** Text-to-speech engine package, voice name (null = default) and speed. */
+    var ttsEngine: String?
+        get() = p.getString("tts_engine", null)
+        set(v) = p.edit().putString("tts_engine", v).apply()
+
+    var ttsVoice: String?
+        get() = p.getString("tts_voice", null)
+        set(v) = p.edit().putString("tts_voice", v).apply()
+
+    var ttsRate: Float
+        get() = p.getFloat("tts_rate", 0.95f)
+        set(v) = p.edit().putFloat("tts_rate", v).apply()
+
     /** "system", "light" or "dark". */
     var themeMode: String
         get() = p.getString("theme", "system") ?: "system"

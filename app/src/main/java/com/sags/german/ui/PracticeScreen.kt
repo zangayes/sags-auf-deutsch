@@ -82,7 +82,7 @@ fun PracticeScreen(vm: AppViewModel) {
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
             val results = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).orEmpty()
-            if (results.isNotEmpty()) vm.submitTranslation(results)
+            if (results.isNotEmpty()) vm.submitTranslation(results, fromSpeech = true)
         }
     }
     val listen: () -> Unit = {
