@@ -110,6 +110,12 @@ fun SettingsScreen(vm: AppViewModel) {
 
             Group("Reminder") {
                 Panel(padding = 0.dp) {
+                    SwitchRow("Starred sentences", "Remind me at growing intervals (not 22:00–08:00)", s.starReminders) { on ->
+                        s.starReminders = on
+                        com.sags.german.notify.Stars.schedule(context)
+                        vm.bump()
+                    }
+                    Hairline()
                     SwitchRow("Daily reminder", "Only on days you haven't practised yet", s.reminderOn) { on ->
                         if (on && Build.VERSION.SDK_INT >= 33 &&
                             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

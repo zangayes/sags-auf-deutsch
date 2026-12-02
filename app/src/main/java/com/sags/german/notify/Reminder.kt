@@ -88,6 +88,9 @@ class ReminderReceiver : BroadcastReceiver() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) Reminder.sync(context)
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            Reminder.sync(context)
+            Stars.schedule(context)
+        }
     }
 }

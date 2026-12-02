@@ -1,5 +1,6 @@
 package com.sags.german
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.Toast
@@ -13,10 +14,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sags.german.notify.Stars
 import com.sags.german.ui.HomeScreen
 import com.sags.german.ui.PracticeScreen
 import com.sags.german.ui.SagsTheme
@@ -24,11 +27,29 @@ import com.sags.german.ui.SettingsScreen
 import com.sags.german.ui.SummaryScreen
 
 class MainActivity : ComponentActivity() {
+    /** Incremented whenever a starred-sentence notification opens the app. */
+    private val starReviewRequests = mutableIntStateOf(0)
+
+    private fun handle(intent: Intent?) {
+        if (intent?.getBooleanExtra(Stars.EXTRA_REVIEW, false) == true) {
+            intent.removeExtra(Stars.EXTRA_REVIEW)
+            starReviewRequests.intValue++
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handle(intent)
         setContent {
             val vm: AppViewModel = viewModel()
+            val requests = starReviewRequests.intValue
+            LaunchedEffect(requests) { if (requests > 0) vm.startStarReview() }
             val dark = when (vm.themeMode) {
                 "light" -> false
                 "dark" -> true

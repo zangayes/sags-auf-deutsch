@@ -61,8 +61,11 @@ fun SummaryScreen(vm: AppViewModel) {
             SmallCaps(if (s.streak == 1) "day in a row" else "days in a row")
             Spacer(Modifier.height(14.dp))
             Text(
-                if (s.newDay) (if (s.streak == 1) "Streak started. Come back tomorrow." else "Streak extended. See you tomorrow.")
-                else "Today already counted — extra practice never hurts.",
+                when {
+                    s.starReview -> "Starred review done. The ones you knew come back later, the others sooner."
+                    s.newDay -> if (s.streak == 1) "Streak started. Come back tomorrow." else "Streak extended. See you tomorrow."
+                    else -> "Today already counted — extra practice never hurts."
+                },
                 style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
             )
             if (s.earnedFreeze) {

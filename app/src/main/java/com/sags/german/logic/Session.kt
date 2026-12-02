@@ -48,7 +48,7 @@ object SessionBuilder {
     }
 
     fun makeItem(card: Card, mode: Mode, rnd: Random = Random.Default): Item {
-        val type = when (mode) {
+        val type = if (mode == Mode.WORDS && !card.hasGap) ExType.TRANSLATE else when (mode) {
             Mode.SPEAK, Mode.WRITE -> ExType.TRANSLATE
             Mode.WORDS -> if (rnd.nextBoolean()) ExType.GAP_CHOICE else ExType.GAP_TYPE
             Mode.MIX -> {

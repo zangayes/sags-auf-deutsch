@@ -1,6 +1,10 @@
 package com.sags.german.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -85,6 +89,9 @@ fun PracticeScreen(vm: AppViewModel) {
             if (results.isNotEmpty()) vm.submitTranslation(results, fromSpeech = true)
         }
     }
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) vm.message = "Without notifications I can't remind you of starred sentences."
+    }
     val listen: () -> Unit = {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -101,7 +108,7 @@ fun PracticeScreen(vm: AppViewModel) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         // ---- top bar
-        Row(Modifier.padding(start = 6.dp, end = 20.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphButton(Glyphs.Close, "Quit", { vm.quitSession() })
             Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(cs.surfaceVariant)) {
                 Box(
@@ -111,6 +118,20 @@ fun PracticeScreen(vm: AppViewModel) {
             }
             Spacer(Modifier.width(14.dp))
             Text("${vm.index + 1} / ${vm.items.size}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            val starred = vm.isStarred(item.card)
+            GlyphButton(
+                if (starred) Glyphs.StarFilled else Glyphs.Star,
+                if (starred) "Remove star" else "Star – remind me later",
+                {
+                    if (vm.toggleStar(item.card) && Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                },
+                tint = if (starred) cs.primary else cs.onSurfaceVariant,
+            )
+        }
+        if (vm.starReview) {
+            SmallCaps("Starred review", Modifier.padding(horizontal = 20.dp), color = cs.primary)
         }
 
         Column(

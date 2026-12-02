@@ -42,6 +42,7 @@ data class Summary(
     val streak: Int,
     val newDay: Boolean,
     val earnedFreeze: Boolean,
+    val starReview: Boolean = false,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -102,6 +103,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var sessionCorrect = 0
     private var sessionTotal = 0
     private var requeued = 0
+    /** True while reviewing starred sentences (doesn't count as the daily round). */
+    var starReview by mutableStateOf(false); private set
+
+    // ----- starred sentences -----
+    var starred by mutableStateOf(store.stars()); private set
+
+    fun isStarred(card: Card) = card.id in starred
+
+    /** Returns true if the card is now starred. */
+    fun toggleStar(card: Card): Boolean {
+        val app = getApplication<Application>()
+        val nowStarred = card.id !in starred
+        if (nowStarred) com.sags.german.notify.Stars.star(app, card.id) else com.sags.german.notify.Stars.unstar(app, card.id)
+        starred = store.stars()
+        message = if (nowStarred) "Starred. I'll remind you of it in about 2 hours." else "Removed from starred."
+        return nowStarred
+    }
+
+    fun dueStarCount(): Int {
+        val now = System.currentTimeMillis()
+        return starred.values.count { it.nextAt <= now }
+    }
+
+    /** Session made of starred sentences: the due ones first, at most 20. */
+    fun startStarReview() {
+        com.sags.german.notify.Stars.cancelNotification(getApplication())
+        starred = store.stars()
+        val byId = (deck + customCards).associateBy { it.id }
+        val now = System.currentTimeMillis()
+        val ids = starred.entries.sortedWith(compareBy({ it.value.nextAt > now }, { it.value.nextAt })).map { it.key }
+        val cards = ids.mapNotNull { byId[it] }.take(20)
+        if (cards.isEmpty()) { message = "No starred sentences yet – tap the star on a hard one."; return }
+        // the reminder asks "How do you say …?", so review the whole sentence (unless Words mode is chosen)
+        val reviewMode = when (mode) { Mode.WORDS -> Mode.WORDS; Mode.SPEAK -> Mode.SPEAK; else -> Mode.WRITE }
+        items.clear(); items.addAll(cards.map { SessionBuilder.makeItem(it, reviewMode) })
+        index = 0; sessionCorrect = 0; sessionTotal = 0; requeued = 0
+        starReview = true
+        resetItemState()
+        screen = Screen.PRACTICE
+    }
 
     // ----- generation -----
     var generating by mutableStateOf(false); private set
@@ -110,6 +151,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val used = store.refreshStreak()
         if (used > 0) message = "❄️ A streak freeze saved your streak!"
         Reminder.sync(app)
+        com.sags.german.notify.Stars.schedule(app)
     }
 
     val current: Item? get() = items.getOrNull(index)
@@ -133,6 +175,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) { message = "No sentences available – check your categories in Settings."; return }
         items.clear(); items.addAll(list)
         index = 0; sessionCorrect = 0; sessionTotal = 0; requeued = 0
+        starReview = false
         resetItemState()
         screen = Screen.PRACTICE
     }
@@ -225,6 +268,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val item = current ?: return
         val ok = counted ?: return
         store.record(item.card.id, ok)
+        if (item.card.id in starred) {
+            com.sags.german.notify.Stars.reviewed(getApplication(), item.card.id, ok)
+            starred = store.stars()
+        }
         sessionTotal++
         if (ok) sessionCorrect++
         else if (requeued < 3) {
@@ -237,8 +284,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun finish() {
         speaker.stop()
-        val r = store.completeDay()
-        summary = Summary(sessionCorrect, sessionTotal, r.streak, r.newDay, r.earnedFreeze)
+        summary = if (starReview) {
+            Summary(sessionCorrect, sessionTotal, store.streak, newDay = false, earnedFreeze = false, starReview = true)
+        } else {
+            val r = store.completeDay()
+            Summary(sessionCorrect, sessionTotal, r.streak, r.newDay, r.earnedFreeze)
+        }
         bump()
         screen = Screen.SUMMARY
     }

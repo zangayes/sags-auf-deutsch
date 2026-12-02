@@ -183,6 +183,31 @@ class Store(context: Context) {
             .apply()
     }
 
+    // ---------- Starred cards (reminder notifications) ----------
+    /** stage = index into the reminder intervals, nextAt = epoch millis of the next reminder. */
+    data class Star(val stage: Int, val nextAt: Long)
+
+    var starReminders: Boolean
+        get() = p.getBoolean("star_reminders", true)
+        set(v) = p.edit().putBoolean("star_reminders", v).apply()
+
+    fun stars(): Map<String, Star> {
+        val raw = p.getString("stars", null) ?: return emptyMap()
+        val o = JSONObject(raw)
+        return o.keys().asSequence().mapNotNull { k ->
+            val parts = o.getString(k).split(",")
+            if (parts.size == 2) k to Star(parts[0].toInt(), parts[1].toLong()) else null
+        }.toMap()
+    }
+
+    fun setStar(id: String, star: Star?) {
+        val m = stars().toMutableMap()
+        if (star == null) m.remove(id) else m[id] = star
+        val o = JSONObject()
+        m.forEach { (k, v) -> o.put(k, "${v.stage},${v.nextAt}") }
+        p.edit().putString("stars", o.toString()).apply()
+    }
+
     // ---------- Custom (AI-generated) cards ----------
     var customCardsJson: String
         get() = p.getString("custom_cards", "[]") ?: "[]"

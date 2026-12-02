@@ -87,6 +87,8 @@ fun HomeScreen(vm: AppViewModel, dark: Boolean) {
             ModeList(vm)
         }
 
+        if (vm.starred.isNotEmpty()) StarredRow(vm)
+
         PrimaryButton(
             text = if (s.practicedToday()) "Another round · ${s.dailyGoal} sentences" else "Start today's round · ${s.dailyGoal} sentences",
             onClick = { vm.startSession() },
@@ -233,6 +235,30 @@ private fun ModeList(vm: AppViewModel) {
                 }
                 RadioDot(sel)
             }
+        }
+    }
+}
+
+@Composable
+private fun StarredRow(vm: AppViewModel) {
+    val cs = MaterialTheme.colorScheme
+    val total = vm.starred.size
+    val due = vm.dueStarCount()
+    Panel(padding = 0.dp) {
+        Row(
+            Modifier.fillMaxWidth().height(68.dp).clickable { vm.startStarReview() }.padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Glyphs.StarFilled, null, Modifier.size(24.dp), tint = cs.primary)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Starred", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "$total saved" + if (due > 0) " · $due due now" else " · next reminder scheduled",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1,
+                )
+            }
+            Text("Review", style = MaterialTheme.typography.labelLarge, color = cs.primary)
         }
     }
 }

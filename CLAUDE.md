@@ -55,6 +55,6 @@ opens Android's install confirmation. Ask the user before releasing.
 - `logic/` – `Matcher` (lenient answer checking, unit-tested), `SessionBuilder`, `Speaker` (TTS)
 - `ai/ClaudeService` – optional Claude grading / sentence generation with the user's own API key (Anthropic Java SDK)
 - `update/Updater` – downloads sentences and app releases from GitHub
-- `notify/` – daily streak reminder (AlarmManager)
+- `notify/` – daily streak reminder (`Reminder`) and starred-sentence reminders (`Stars`: 2 h → 1 d → 3 d → 7 d → 14 d, quiet 22–08), both AlarmManager
 - `ui/` – Compose screens; paper/notebook style: serif headings, hairlines, line icons in `Icons.kt`, no emoji.
   Light + warm dark theme in `Theme.kt`. Keep layouts symmetric.
