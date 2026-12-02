@@ -14,8 +14,8 @@ android {
         applicationId = "com.sags.german"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1"
+        versionCode = 2
+        versionName = "1.1"
         // GitHub repo (owner/name) that hosts sentences and releases, set in gradle.properties
         buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("sags.repo") ?: ""}\"")
     }
