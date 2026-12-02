@@ -294,21 +294,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val app = getApplication<Application>()
             var added = 0
-            var failed = false
+            var failure: String? = null
             try {
                 val before = deck.map { it.id }.toSet()
                 deck = Updater.refreshSentences(app, builtIn)
                 added = deck.count { it.id !in before }
                 if (added > 0) { message = "$added new sentences downloaded."; bump() }
             } catch (e: Exception) {
-                failed = true
+                failure = "${e.javaClass.simpleName}: ${e.message}"
             }
-            val release = runCatching { Updater.checkApp() }.getOrNull()
+            val release = try { Updater.checkApp() } catch (e: Exception) {
+                failure = failure ?: "${e.javaClass.simpleName}: ${e.message}"
+                null
+            }
             store.lastUpdateCheck = System.currentTimeMillis()
             update = when {
                 release != null -> UpdateState.Available(release)
                 !manual -> UpdateState.Idle
-                failed -> UpdateState.Error("Couldn't check for updates. Are you online?")
+                failure != null -> UpdateState.Error("Couldn't check for updates ($failure).")
                 added > 0 -> UpdateState.Done("$added new sentences added. The app is up to date.")
                 else -> UpdateState.Done("Everything is up to date.")
             }
