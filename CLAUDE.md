@@ -40,7 +40,9 @@ opens Android's install confirmation. Ask the user before releasing.
 
 - Signing key: `app/sags-release.jks` + passwords in `local.properties` – both git-ignored and **only on this PC**.
   Without them, updates can't be installed over the existing app. Never commit them.
-- Release tags must be `v<versionCode>`; the app compares that number with its own `versionCode`.
+- Version naming: the user sees 1.x (1.0, 1.1, 1.2 …) as `versionName` and in the release title; internally
+  `versionCode` counts 1, 2, 3 and tags must stay `v<versionCode>` – installed apps compare that number.
+  `release.sh` handles both (override the shown name with `VERSION_NAME=1.5`).
 - Update repo is configured in `gradle.properties` (`sags.repo=owner/name`).
 
 ## Build & test

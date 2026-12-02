@@ -65,7 +65,8 @@ object Updater {
 
     // ------------------------------------------------------------ app
 
-    data class Release(val versionCode: Int, val apkUrl: String, val notes: String)
+    /** versionCode = internal build number (from the tag "vN"), name = what the user sees ("1.1"). */
+    data class Release(val versionCode: Int, val apkUrl: String, val notes: String, val name: String)
 
     /** Returns the latest release if it is newer than the installed app, else null. */
     suspend fun checkApp(): Release? = withContext(Dispatchers.IO) {
@@ -75,7 +76,10 @@ object Updater {
         val assets = o.optJSONArray("assets") ?: return@withContext null
         val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
             .firstOrNull { it.optString("name").endsWith(".apk") } ?: return@withContext null
-        Release(code, apk.getString("browser_download_url"), o.optString("body").trim())
+        Release(
+            code, apk.getString("browser_download_url"), o.optString("body").trim(),
+            name = o.optString("name").removePrefix("Version ").ifBlank { code.toString() },
+        )
     }
 
     /** Downloads the APK into the cache, reporting progress 0..1. */

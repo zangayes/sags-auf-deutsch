@@ -48,7 +48,7 @@ fun UpdatePanel(vm: AppViewModel, showCheckButton: Boolean) {
             is UpdateState.Done -> Note(st.message, acc.good)
             is UpdateState.Error -> Note(st.message, acc.bad)
             is UpdateState.Available -> Panel {
-                SmallCaps("New version ${st.release.versionCode}", color = cs.primary)
+                SmallCaps("New version ${st.release.name}", color = cs.primary)
                 if (st.release.notes.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(st.release.notes, style = MaterialTheme.typography.bodyMedium)
