@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+# signing key stays on this PC only (needed for every future update!)
+*.jks
+*.keystore

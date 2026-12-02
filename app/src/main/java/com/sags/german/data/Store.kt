@@ -1,0 +1,186 @@
+package com.sags.german.data
+
+import android.content.Context
+import org.json.JSONObject
+import java.time.LocalDate
+
+/** Spaced-repetition state of one card. box 0 = new/failed, higher = better known. */
+data class Srs(val box: Int, val due: Long)
+
+/**
+ * All persistent state, backed by SharedPreferences.
+ */
+class Store(context: Context) {
+    private val p = context.getSharedPreferences("sags", Context.MODE_PRIVATE)
+
+    companion object {
+        /** Days until the next review, indexed by box after a correct answer. */
+        val INTERVALS = intArrayOf(1, 1, 3, 7, 14, 30, 60, 120)
+        const val MAX_FREEZES = 2
+        fun today(): Long = LocalDate.now().toEpochDay()
+    }
+
+    // ---------- Settings ----------
+    var dailyGoal: Int
+        get() = p.getInt("goal", 10)
+        set(v) = p.edit().putInt("goal", v).apply()
+
+    var categories: Set<String>
+        get() = p.getStringSet("cats", Categories.all.toSet())!!.toSet()
+        set(v) = p.edit().putStringSet("cats", v).apply()
+
+    var reminderOn: Boolean
+        get() = p.getBoolean("rem_on", false)
+        set(v) = p.edit().putBoolean("rem_on", v).apply()
+
+    var reminderHour: Int
+        get() = p.getInt("rem_h", 19)
+        set(v) = p.edit().putInt("rem_h", v).apply()
+
+    var reminderMinute: Int
+        get() = p.getInt("rem_m", 0)
+        set(v) = p.edit().putInt("rem_m", v).apply()
+
+    var autoSpeak: Boolean
+        get() = p.getBoolean("auto_speak", true)
+        set(v) = p.edit().putBoolean("auto_speak", v).apply()
+
+    var apiKey: String
+        get() = p.getString("api_key", "") ?: ""
+        set(v) = p.edit().putString("api_key", v.trim()).apply()
+
+    var model: String
+        get() = p.getString("model", "claude-opus-5-5") ?: "claude-opus-5-5"
+        set(v) = p.edit().putString("model", v).apply()
+
+    var autoAi: Boolean
+        get() = p.getBoolean("auto_ai", true)
+        set(v) = p.edit().putBoolean("auto_ai", v).apply()
+
+    /** "system", "light" or "dark". */
+    var themeMode: String
+        get() = p.getString("theme", "system") ?: "system"
+        set(v) = p.edit().putString("theme", v).apply()
+
+    var lastUpdateCheck: Long
+        get() = p.getLong("last_update_check", 0)
+        set(v) = p.edit().putLong("last_update_check", v).apply()
+
+    var lastMode: String
+        get() = p.getString("last_mode", "MIX") ?: "MIX"
+        set(v) = p.edit().putString("last_mode", v).apply()
+
+    // ---------- Streak ----------
+    val streak: Int get() = p.getInt("streak", 0)
+    val bestStreak: Int get() = p.getInt("best", 0)
+    val freezes: Int get() = p.getInt("freezes", 0)
+    val lastDay: Long get() = p.getLong("last_day", Long.MIN_VALUE)
+    val practicedDays: Set<Long> get() = p.getStringSet("days", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()
+    val frozenDays: Set<Long> get() = p.getStringSet("frozen", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun practicedToday(): Boolean = lastDay == today()
+
+    /**
+     * Called on app start. If days were missed, spend freezes to bridge them,
+     * otherwise reset the streak. Returns the number of freezes consumed.
+     */
+    fun refreshStreak(): Int {
+        val t = today()
+        val last = lastDay
+        if (last == Long.MIN_VALUE || streak == 0) return 0
+        val missed = (t - last - 1).toInt()
+        if (missed <= 0) return 0
+        return if (missed <= freezes) {
+            val frozen = frozenDays.map { it.toString() }.toMutableSet()
+            for (d in 1..missed) frozen += (last + d).toString()
+            p.edit()
+                .putInt("freezes", freezes - missed)
+                .putLong("last_day", t - 1)
+                .putStringSet("frozen", frozen)
+                .apply()
+            missed
+        } else {
+            p.edit().putInt("streak", 0).apply()
+            0
+        }
+    }
+
+    data class DayResult(val newDay: Boolean, val streak: Int, val earnedFreeze: Boolean)
+
+    /** Marks today as practiced. */
+    fun completeDay(): DayResult {
+        val t = today()
+        if (lastDay == t) return DayResult(false, streak, false)
+        val newStreak = if (lastDay == t - 1) streak + 1 else 1
+        val earn = newStreak % 7 == 0 && freezes < MAX_FREEZES
+        val days = p.getStringSet("days", emptySet())!!.toMutableSet().apply { add(t.toString()) }
+        // keep the set small
+        val trimmed = days.filter { (it.toLongOrNull() ?: 0) > t - 400 }.toSet()
+        p.edit()
+            .putInt("streak", newStreak)
+            .putInt("best", maxOf(bestStreak, newStreak))
+            .putLong("last_day", t)
+            .putInt("freezes", if (earn) freezes + 1 else freezes)
+            .putStringSet("days", trimmed)
+            .apply()
+        return DayResult(true, newStreak, earn)
+    }
+
+    // ---------- Daily counters & stats ----------
+    val answeredToday: Int
+        get() = if (p.getLong("count_day", -1) == today()) p.getInt("count_today", 0) else 0
+
+    val totalAnswered: Int get() = p.getInt("total", 0)
+    val totalCorrect: Int get() = p.getInt("total_ok", 0)
+
+    // ---------- Spaced repetition ----------
+    private var srsCache: MutableMap<String, Srs>? = null
+
+    fun srs(): Map<String, Srs> {
+        srsCache?.let { return it }
+        val map = HashMap<String, Srs>()
+        val raw = p.getString("srs", null)
+        if (raw != null) {
+            val o = JSONObject(raw)
+            o.keys().forEach { k ->
+                val parts = o.getString(k).split(",")
+                if (parts.size == 2) map[k] = Srs(parts[0].toInt(), parts[1].toLong())
+            }
+        }
+        srsCache = map
+        return map
+    }
+
+    fun record(cardId: String, correct: Boolean) {
+        val map = srs() as MutableMap
+        val t = today()
+        val old = map[cardId]
+        val newBox = if (correct) ((old?.box ?: 0) + 1).coerceAtMost(INTERVALS.size - 1) else 0
+        val due = if (correct) t + INTERVALS[newBox] else t + 1
+        map[cardId] = Srs(newBox, due)
+        val o = JSONObject()
+        map.forEach { (k, v) -> o.put(k, "${v.box},${v.due}") }
+        val countToday = answeredToday + 1
+        p.edit()
+            .putString("srs", o.toString())
+            .putLong("count_day", t)
+            .putInt("count_today", countToday)
+            .putInt("total", totalAnswered + 1)
+            .putInt("total_ok", totalCorrect + if (correct) 1 else 0)
+            .apply()
+    }
+
+    // ---------- Custom (AI-generated) cards ----------
+    var customCardsJson: String
+        get() = p.getString("custom_cards", "[]") ?: "[]"
+        set(v) = p.edit().putString("custom_cards", v).apply()
+
+    fun resetProgress() {
+        srsCache = null
+        p.edit()
+            .remove("srs").remove("streak").remove("best").remove("freezes")
+            .remove("last_day").remove("days").remove("frozen")
+            .remove("count_day").remove("count_today").remove("total").remove("total_ok")
+            .apply()
+    }
+}

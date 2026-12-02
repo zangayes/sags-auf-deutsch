@@ -1,0 +1,269 @@
+package com.sags.german.ui
+
+import android.Manifest
+import android.app.TimePickerDialog
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.sags.german.AppViewModel
+import com.sags.german.Screen
+import com.sags.german.ai.ClaudeModels
+import com.sags.german.data.Categories
+
+@Composable
+fun SettingsScreen(vm: AppViewModel) {
+    @Suppress("UNUSED_VARIABLE") val t = vm.tick
+    val s = vm.store
+    val cs = MaterialTheme.colorScheme
+    val acc = LocalAccents.current
+    val context = LocalContext.current
+
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        s.reminderOn = granted
+        if (!granted) vm.message = "Without the notification permission, reminders can't be shown."
+        vm.syncReminder(); vm.bump()
+    }
+
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        Row(Modifier.padding(start = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlyphButton(Glyphs.Back, "Back", { vm.screen = Screen.HOME }, tint = cs.onSurface)
+            Text("Settings", style = MaterialTheme.typography.headlineSmall)
+        }
+        Hairline()
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            Group("Appearance") {
+                Segmented(
+                    listOf("system", "light", "dark"), vm.themeMode,
+                    label = { when (it) { "light" -> "Light"; "dark" -> "Night"; else -> "System" } },
+                    onSelect = { vm.setTheme(it) },
+                )
+            }
+
+            Group("Sentences per round") {
+                Segmented(listOf(5, 10, 15, 20), s.dailyGoal, label = { "$it" }, onSelect = { s.dailyGoal = it; vm.bump() })
+                Hint("One finished round a day keeps your streak.")
+            }
+
+            Group("Topics") {
+                Panel(padding = 0.dp) {
+                    Categories.all.forEachIndexed { i, c ->
+                        if (i > 0) Hairline()
+                        val on = c in s.categories
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                val new = if (on) s.categories - c else s.categories + c
+                                if (new.isNotEmpty()) { s.categories = new; vm.bump() }
+                            }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(Categories.label(c), style = MaterialTheme.typography.titleMedium)
+                                Text(Categories.desc(c), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                            }
+                            CheckSquare(on)
+                        }
+                    }
+                }
+            }
+
+            Group("Reminder") {
+                Panel(padding = 0.dp) {
+                    SwitchRow("Daily reminder", "Only on days you haven't practised yet", s.reminderOn) { on ->
+                        if (on && Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else { s.reminderOn = on; vm.syncReminder(); vm.bump() }
+                    }
+                    if (s.reminderOn) {
+                        Hairline()
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                TimePickerDialog(context, { _, h, m ->
+                                    s.reminderHour = h; s.reminderMinute = m; vm.syncReminder(); vm.bump()
+                                }, s.reminderHour, s.reminderMinute, true).show()
+                            }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Time", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Text("%02d:%02d".format(s.reminderHour, s.reminderMinute), style = MaterialTheme.typography.titleLarge, color = cs.primary)
+                        }
+                    }
+                }
+            }
+
+            Group("Audio") {
+                Panel(padding = 0.dp) {
+                    SwitchRow("Read answers aloud", "Hear the German after each answer", s.autoSpeak) { s.autoSpeak = it; vm.bump() }
+                }
+            }
+
+            AiSettings(vm)
+
+            Group("Updates") { UpdatePanel(vm, showCheckButton = true) }
+
+            var confirmReset by remember { mutableStateOf(false) }
+            Group("Progress") {
+                Hint("${vm.totalCardCount()} sentences in your deck, ${vm.customCards.size} written by Claude.")
+                QuietButton("Reset streak and progress", { confirmReset = true }, color = acc.bad)
+            }
+            if (confirmReset) {
+                AlertDialog(
+                    onDismissRequest = { confirmReset = false },
+                    title = { Text("Reset everything?") },
+                    text = { Text("Your streak, history and learning progress will be deleted. Settings and AI sentences stay.") },
+                    confirmButton = { TextButton(onClick = { vm.resetProgress(); confirmReset = false }) { Text("Reset", color = acc.bad) } },
+                    dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun AiSettings(vm: AppViewModel) {
+    val s = vm.store
+    val cs = MaterialTheme.colorScheme
+    val acc = LocalAccents.current
+    var key by remember { mutableStateOf(s.apiKey) }
+    var genCat by remember { mutableStateOf("colloquial") }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    Group("Claude (optional)") {
+        Hint(
+            "With your own API key from console.anthropic.com, Claude checks your exact wording, explains mistakes " +
+                "and writes new sentences. The key stays on this phone."
+        )
+        OutlinedTextField(
+            value = key,
+            onValueChange = { key = it; s.apiKey = it; vm.bump() },
+            label = { Text("API key") },
+            placeholder = { Text("sk-ant-…") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+            shape = Corner,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = cs.surface, unfocusedContainerColor = cs.surface, unfocusedBorderColor = cs.outline,
+            ),
+        )
+        Panel(padding = 0.dp) {
+            ClaudeModels.options.forEachIndexed { i, (id, label) ->
+                if (i > 0) Hairline()
+                Row(
+                    Modifier.fillMaxWidth().clickable { s.model = id; vm.bump() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    RadioDot(s.model == id)
+                }
+            }
+            Hairline()
+            SwitchRow("Ask Claude automatically", "When your answer doesn't match a saved version", s.autoAi) { s.autoAi = it; vm.bump() }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        SmallCaps("Write new sentences")
+        Segmented(Categories.all, genCat, label = { Categories.short(it) }, onSelect = { genCat = it })
+        if (vm.generating) {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.primary)
+                Spacer(Modifier.width(12.dp))
+                Text("Claude is writing sentences…", color = cs.onSurfaceVariant)
+            }
+        } else {
+            QuietButton(
+                "Add 10 ${Categories.short(genCat).lowercase()} sentences", { vm.generate(genCat) },
+                Modifier.fillMaxWidth(), icon = Glyphs.Spark, color = cs.primary, enabled = vm.hasApiKey,
+            )
+        }
+        if (vm.customCards.isNotEmpty()) {
+            TextButton(onClick = { confirmDelete = true }) { Text("Delete all ${vm.customCards.size} AI sentences", color = acc.bad) }
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete AI sentences?") },
+            text = { Text("All ${vm.customCards.size} generated sentences will be removed. The built-in ones stay.") },
+            confirmButton = { TextButton(onClick = { vm.deleteCustomCards(); confirmDelete = false }) { Text("Delete", color = acc.bad) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SmallCaps(title)
+        content()
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun SwitchRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(sub, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = cs.primary, checkedThumbColor = cs.onPrimary,
+                uncheckedTrackColor = cs.surfaceVariant, uncheckedBorderColor = cs.outline,
+            ),
+        )
+    }
+}

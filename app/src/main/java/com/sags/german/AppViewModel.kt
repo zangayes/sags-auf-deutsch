@@ -1,0 +1,344 @@
+package com.sags.german
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.sags.german.ai.AiException
+import com.sags.german.ai.AiGrade
+import com.sags.german.ai.ClaudeService
+import com.sags.german.data.Card
+import com.sags.german.data.CardIO
+import com.sags.german.data.Store
+import com.sags.german.logic.ExType
+import com.sags.german.logic.Item
+import com.sags.german.logic.MatchResult
+import com.sags.german.logic.Matcher
+import com.sags.german.logic.Mode
+import com.sags.german.logic.SessionBuilder
+import com.sags.german.logic.Speaker
+import com.sags.german.logic.Verdict
+import com.sags.german.notify.Reminder
+import com.sags.german.update.Updater
+import kotlinx.coroutines.launch
+
+enum class Screen { HOME, PRACTICE, SUMMARY, SETTINGS }
+enum class Phase { ANSWER, FEEDBACK }
+
+sealed interface AiState {
+    data object Idle : AiState
+    data object Loading : AiState
+    data class Done(val grade: AiGrade) : AiState
+    data class Error(val message: String) : AiState
+}
+
+data class Summary(
+    val correct: Int,
+    val total: Int,
+    val streak: Int,
+    val newDay: Boolean,
+    val earnedFreeze: Boolean,
+)
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    val store = Store(app)
+    val speaker = Speaker(app)
+    private val claude = ClaudeService()
+
+    private val builtIn: List<Card> = CardIO.loadBuiltIn(app)
+    /** Built-in sentences plus any downloaded from the repo. */
+    private var deck by mutableStateOf(Updater.mergedDeck(app, builtIn))
+    var customCards by mutableStateOf(
+        runCatching { CardIO.parse(store.customCardsJson, custom = true) }.getOrDefault(emptyList())
+    )
+        private set
+
+    var screen by mutableStateOf(Screen.HOME)
+    /** Bumped whenever persistent values change, so composables re-read the store. */
+    var tick by mutableIntStateOf(0)
+        private set
+    var mode by mutableStateOf(runCatching { Mode.valueOf(store.lastMode) }.getOrDefault(Mode.MIX))
+    var message by mutableStateOf<String?>(null)
+    var themeMode by mutableStateOf(store.themeMode)
+        private set
+
+    fun setTheme(mode: String) { themeMode = mode; store.themeMode = mode }
+
+    // ----- session state -----
+    val items = mutableStateListOf<Item>()
+    var index by mutableIntStateOf(0); private set
+    var phase by mutableStateOf(Phase.ANSWER); private set
+    var input by mutableStateOf("")
+    var match by mutableStateOf<MatchResult?>(null); private set
+    var revealed by mutableStateOf(false); private set
+    var chosen by mutableStateOf<String?>(null); private set
+    var wordVerdict by mutableStateOf<Verdict?>(null); private set
+    /** Whether the current answer will be counted as correct; null = user must decide. */
+    var counted by mutableStateOf<Boolean?>(null); private set
+    var overridden by mutableStateOf(false); private set
+    var ai by mutableStateOf<AiState>(AiState.Idle); private set
+    var summary by mutableStateOf<Summary?>(null); private set
+    private var sessionCorrect = 0
+    private var sessionTotal = 0
+    private var requeued = 0
+
+    // ----- generation -----
+    var generating by mutableStateOf(false); private set
+
+    init {
+        val used = store.refreshStreak()
+        if (used > 0) message = "❄️ A streak freeze saved your streak!"
+        Reminder.sync(app)
+    }
+
+    val current: Item? get() = items.getOrNull(index)
+    val hasApiKey: Boolean get() = store.apiKey.isNotBlank()
+
+    fun allCards(): List<Card> {
+        val cats = store.categories.ifEmpty { com.sags.german.data.Categories.all.toSet() }
+        return (deck + customCards).filter { it.cat in cats }
+    }
+
+    fun totalCardCount() = deck.size + customCards.size
+
+    fun bump() { tick++ }
+
+    // ---------------- Session flow ----------------
+
+    fun startSession(m: Mode = mode) {
+        mode = m
+        store.lastMode = m.name
+        val list = SessionBuilder.build(allCards(), store.srs(), m, store.dailyGoal, Store.today())
+        if (list.isEmpty()) { message = "No sentences available – check your categories in Settings."; return }
+        items.clear(); items.addAll(list)
+        index = 0; sessionCorrect = 0; sessionTotal = 0; requeued = 0
+        resetItemState()
+        screen = Screen.PRACTICE
+    }
+
+    private fun resetItemState() {
+        phase = Phase.ANSWER; input = ""; match = null; revealed = false
+        chosen = null; wordVerdict = null; counted = null; overridden = false; ai = AiState.Idle
+        speaker.stop()
+    }
+
+    /** A typed sentence or the alternatives returned by speech recognition. */
+    fun submitTranslation(attempts: List<String>) {
+        val item = current ?: return
+        val clean = attempts.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return
+        val res = Matcher.check(clean, item.card.de)
+        // show the recognised alternative that matched best
+        input = clean.maxByOrNull { Matcher.similarity(it, res.best) } ?: clean.first()
+        match = res
+        // close answers: the learner (or Claude) decides whether the difference matters
+        counted = when (res.verdict) {
+            Verdict.CORRECT -> true
+            Verdict.CLOSE -> null
+            Verdict.WRONG -> false
+        }
+        phase = Phase.FEEDBACK
+        if (store.autoSpeak) speaker.speak(res.best)
+        if (res.verdict != Verdict.CORRECT && hasApiKey && store.autoAi) askAi()
+    }
+
+    fun reveal() {
+        val item = current ?: return
+        revealed = true; counted = null; phase = Phase.FEEDBACK
+        if (store.autoSpeak) speaker.speak(item.card.de.first())
+    }
+
+    fun choose(option: String) {
+        val item = current ?: return
+        if (phase != Phase.ANSWER) return
+        chosen = option
+        counted = option == item.card.gap
+        phase = Phase.FEEDBACK
+        if (store.autoSpeak) speaker.speak(item.card.de.first())
+    }
+
+    fun submitWord() {
+        val item = current ?: return
+        if (input.isBlank()) return
+        val v = Matcher.checkWord(input, item.card.gap ?: return)
+        wordVerdict = v; counted = v != Verdict.WRONG; phase = Phase.FEEDBACK
+        if (store.autoSpeak) speaker.speak(item.card.de.first())
+    }
+
+    fun giveUpWord() {
+        val item = current ?: return
+        wordVerdict = Verdict.WRONG; counted = false; phase = Phase.FEEDBACK
+        if (store.autoSpeak) speaker.speak(item.card.de.first())
+    }
+
+    fun override(correct: Boolean) { counted = correct; overridden = true }
+
+    fun askAi() {
+        val item = current ?: return
+        val answer = input.takeIf { it.isNotBlank() } ?: return
+        if (!hasApiKey) { ai = AiState.Error("Add a Claude API key in Settings first."); return }
+        ai = AiState.Loading
+        val idx = index
+        viewModelScope.launch {
+            val result = try {
+                AiState.Done(claude.grade(store.apiKey, store.model, item.card, answer))
+            } catch (e: AiException) {
+                AiState.Error(e.message ?: "Something went wrong.")
+            } catch (e: Exception) {
+                AiState.Error("Something went wrong: ${e.javaClass.simpleName}")
+            }
+            if (index != idx || phase != Phase.FEEDBACK) return@launch // user moved on
+            ai = result
+            if (result is AiState.Done && !overridden) counted = result.grade.countsAsCorrect
+        }
+    }
+
+    fun next() {
+        val item = current ?: return
+        val ok = counted ?: return
+        store.record(item.card.id, ok)
+        sessionTotal++
+        if (ok) sessionCorrect++
+        else if (requeued < 3) {
+            // see it once more at the end of this round, possibly as another exercise type
+            items.add(SessionBuilder.makeItem(item.card, mode))
+            requeued++
+        }
+        if (index + 1 >= items.size) finish() else { index++; resetItemState() }
+    }
+
+    private fun finish() {
+        speaker.stop()
+        val r = store.completeDay()
+        summary = Summary(sessionCorrect, sessionTotal, r.streak, r.newDay, r.earnedFreeze)
+        bump()
+        screen = Screen.SUMMARY
+    }
+
+    fun quitSession() {
+        speaker.stop()
+        bump()
+        screen = Screen.HOME
+    }
+
+    fun speak(text: String) = speaker.speak(text)
+
+    // ---------------- Settings actions ----------------
+
+    fun generate(category: String, count: Int = 10) {
+        if (!hasApiKey) { message = "Add a Claude API key first."; return }
+        if (generating) return
+        generating = true
+        viewModelScope.launch {
+            try {
+                val cards = claude.generate(store.apiKey, store.model, category, count, deck + customCards)
+                customCards = customCards + cards
+                store.customCardsJson = CardIO.toJson(customCards)
+                message = "✨ Added ${cards.size} new sentences – they'll show up in your next rounds."
+                bump()
+            } catch (e: AiException) {
+                message = e.message
+            } catch (e: Exception) {
+                message = "Generation failed: ${e.javaClass.simpleName}"
+            } finally {
+                generating = false
+            }
+        }
+    }
+
+    fun deleteCustomCards() {
+        customCards = emptyList()
+        store.customCardsJson = "[]"
+        bump()
+    }
+
+    fun resetProgress() {
+        store.resetProgress()
+        bump()
+    }
+
+    fun syncReminder() = Reminder.sync(getApplication())
+
+    // ---------------- Online updates ----------------
+
+    sealed interface UpdateState {
+        data object Idle : UpdateState
+        data object Checking : UpdateState
+        data class Done(val message: String) : UpdateState
+        data class Available(val release: Updater.Release) : UpdateState
+        data class Downloading(val progress: Float) : UpdateState
+        data class Error(val message: String) : UpdateState
+    }
+
+    var update by mutableStateOf<UpdateState>(UpdateState.Idle)
+        private set
+
+    init {
+        // quiet background check, at most every 6 hours (must run after `update` is initialised)
+        if (Updater.configured && System.currentTimeMillis() - store.lastUpdateCheck > 6 * 3600_000L) {
+            checkForUpdates(manual = false)
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (!Updater.configured) {
+            if (manual) update = UpdateState.Error("Updates aren't set up for this build.")
+            return
+        }
+        if (update is UpdateState.Checking || update is UpdateState.Downloading) return
+        if (manual) update = UpdateState.Checking
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            var added = 0
+            var failed = false
+            try {
+                val before = deck.map { it.id }.toSet()
+                deck = Updater.refreshSentences(app, builtIn)
+                added = deck.count { it.id !in before }
+                if (added > 0) { message = "$added new sentences downloaded."; bump() }
+            } catch (e: Exception) {
+                failed = true
+            }
+            val release = runCatching { Updater.checkApp() }.getOrNull()
+            store.lastUpdateCheck = System.currentTimeMillis()
+            update = when {
+                release != null -> UpdateState.Available(release)
+                !manual -> UpdateState.Idle
+                failed -> UpdateState.Error("Couldn't check for updates. Are you online?")
+                added > 0 -> UpdateState.Done("$added new sentences added. The app is up to date.")
+                else -> UpdateState.Done("Everything is up to date.")
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val st = update as? UpdateState.Available ?: return
+        val app = getApplication<Application>()
+        if (!Updater.canInstall(app)) {
+            message = "Allow 'Install unknown apps' for Sag's, then come back and tap Update again."
+            Updater.openInstallPermissionSettings(app)
+            return
+        }
+        update = UpdateState.Downloading(0f)
+        viewModelScope.launch {
+            try {
+                val file = Updater.download(app, st.release) { p -> update = UpdateState.Downloading(p) }
+                update = st // back to "available" in case the install is cancelled
+                Updater.install(app, file)
+            } catch (e: Exception) {
+                update = UpdateState.Error("Download failed: ${e.message}")
+            }
+        }
+    }
+
+    override fun onCleared() {
+        speaker.shutdown()
+    }
+
+    // --------- helpers for UI ---------
+    val isTranslate get() = current?.type == ExType.TRANSLATE
+}
