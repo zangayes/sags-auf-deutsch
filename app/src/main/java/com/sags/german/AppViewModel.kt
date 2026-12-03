@@ -10,7 +10,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sags.german.ai.AiException
 import com.sags.german.ai.AiGrade
-import com.sags.german.ai.ClaudeService
+import com.sags.german.ai.AiBackend
+import com.sags.german.ai.AzureOpenAiBackend
+import com.sags.german.ai.ClaudeBackend
+import com.sags.german.ai.Tutor
+import com.sags.german.logic.AzureVoiceConfig
 import com.sags.german.data.Card
 import com.sags.german.data.CardIO
 import com.sags.german.data.Store
@@ -47,7 +51,21 @@ data class Summary(
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val store = Store(app)
-    val speaker = Speaker(app, store.ttsEngine, store.ttsVoice, store.ttsRate)
+    val speaker = Speaker(app, store.ttsEngine, store.ttsVoice, store.ttsRate).also { sp ->
+        sp.onError = { msg -> message = msg }
+    }
+
+    /** Applies the voice settings (Azure neural voice or the phone voice). */
+    fun applyVoiceSettings() {
+        val useAzure = store.ttsSource == "azure" && store.azureSpeechKey.isNotBlank() && store.azureSpeechRegion.isNotBlank()
+        speaker.configureAzure(if (useAzure) AzureVoiceConfig(store.azureSpeechKey, store.azureSpeechRegion, store.azureVoice) else null)
+    }
+
+    fun chooseAzureVoice(name: String) {
+        store.azureVoice = name
+        applyVoiceSettings()
+        speaker.speak("Hallo! So klinge ich. Lass es dir schmecken!")
+    }
 
     fun chooseEngine(pkg: String) {
         store.ttsEngine = pkg; store.ttsVoice = null
@@ -65,7 +83,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         speaker.setRate(rate)
         speaker.speak("Ich steh gerade total auf dem Schlauch.")
     }
-    private val claude = ClaudeService()
 
     private val builtIn: List<Card> = CardIO.loadBuiltIn(app)
     /** Built-in sentences plus any downloaded from the repo. */
@@ -151,11 +168,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val used = store.refreshStreak()
         if (used > 0) message = "❄️ A streak freeze saved your streak!"
         Reminder.sync(app)
+        applyVoiceSettings()
         com.sags.german.notify.Stars.schedule(app)
     }
 
     val current: Item? get() = items.getOrNull(index)
-    val hasApiKey: Boolean get() = store.apiKey.isNotBlank()
+    /** The AI chosen in Settings, or null when its keys are missing. */
+    fun aiBackend(): AiBackend? = when (store.aiProvider) {
+        "azure" -> if (store.azureAiEndpoint.isNotBlank() && store.azureAiKey.isNotBlank() && store.azureAiDeployment.isNotBlank())
+            AzureOpenAiBackend(store.azureAiEndpoint, store.azureAiKey, store.azureAiDeployment) else null
+        else -> if (store.apiKey.isNotBlank()) ClaudeBackend(store.apiKey, store.model) else null
+    }
+
+    val hasApiKey: Boolean get() = aiBackend() != null
+    val aiName: String get() = if (store.aiProvider == "azure") "the AI" else "Claude"
 
     fun allCards(): List<Card> {
         val cats = store.categories.ifEmpty { com.sags.german.data.Categories.all.toSet() }
@@ -184,6 +210,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         phase = Phase.ANSWER; input = ""; match = null; revealed = false
         chosen = null; wordVerdict = null; counted = null; overridden = false; ai = AiState.Idle
         speaker.stop()
+        // fetch the answer audio while the learner thinks, so it plays instantly
+        current?.let { speaker.prefetch(it.card.de.first()) }
     }
 
     /** A typed sentence or the alternatives returned by speech recognition. */
@@ -247,12 +275,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun askAi() {
         val item = current ?: return
         val answer = input.takeIf { it.isNotBlank() } ?: return
-        if (!hasApiKey) { ai = AiState.Error("Add a Claude API key in Settings first."); return }
+        val backend = aiBackend() ?: run { ai = AiState.Error("Set up the AI in Settings first."); return }
         ai = AiState.Loading
         val idx = index
         viewModelScope.launch {
             val result = try {
-                AiState.Done(claude.grade(store.apiKey, store.model, item.card, answer))
+                AiState.Done(Tutor.grade(backend, item.card, answer))
             } catch (e: AiException) {
                 AiState.Error(e.message ?: "Something went wrong.")
             } catch (e: Exception) {
@@ -305,12 +333,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- Settings actions ----------------
 
     fun generate(category: String, count: Int = 10) {
-        if (!hasApiKey) { message = "Add a Claude API key first."; return }
+        val backend = aiBackend() ?: run { message = "Set up the AI in Settings first."; return }
         if (generating) return
         generating = true
         viewModelScope.launch {
             try {
-                val cards = claude.generate(store.apiKey, store.model, category, count, deck + customCards)
+                val cards = Tutor.generate(backend, category, count, deck + customCards)
                 customCards = customCards + cards
                 store.customCardsJson = CardIO.toJson(customCards)
                 message = "✨ Added ${cards.size} new sentences – they'll show up in your next rounds."

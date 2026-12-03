@@ -70,6 +70,40 @@ class Store(context: Context) {
         get() = p.getFloat("tts_rate", 0.95f)
         set(v) = p.edit().putFloat("tts_rate", v).apply()
 
+    /** "phone" (Android text-to-speech) or "azure" (Azure Speech neural voices). */
+    var ttsSource: String
+        get() = p.getString("tts_source", "phone") ?: "phone"
+        set(v) = p.edit().putString("tts_source", v).apply()
+
+    var azureSpeechKey: String
+        get() = p.getString("az_speech_key", "") ?: ""
+        set(v) = p.edit().putString("az_speech_key", v.trim()).apply()
+
+    var azureSpeechRegion: String
+        get() = p.getString("az_speech_region", "") ?: ""
+        set(v) = p.edit().putString("az_speech_region", v.trim().lowercase().replace(" ", "")).apply()
+
+    var azureVoice: String
+        get() = p.getString("az_voice", null) ?: com.sags.german.logic.AzureVoices.DEFAULT
+        set(v) = p.edit().putString("az_voice", v).apply()
+
+    /** "claude" or "azure" (GPT models on Azure OpenAI). */
+    var aiProvider: String
+        get() = p.getString("ai_provider", "claude") ?: "claude"
+        set(v) = p.edit().putString("ai_provider", v).apply()
+
+    var azureAiEndpoint: String
+        get() = p.getString("az_ai_endpoint", "") ?: ""
+        set(v) = p.edit().putString("az_ai_endpoint", v.trim()).apply()
+
+    var azureAiKey: String
+        get() = p.getString("az_ai_key", "") ?: ""
+        set(v) = p.edit().putString("az_ai_key", v.trim()).apply()
+
+    var azureAiDeployment: String
+        get() = p.getString("az_ai_deployment", "") ?: ""
+        set(v) = p.edit().putString("az_ai_deployment", v.trim()).apply()
+
     /** "system", "light" or "dark". */
     var themeMode: String
         get() = p.getString("theme", "system") ?: "system"

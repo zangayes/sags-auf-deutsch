@@ -400,12 +400,12 @@ private fun AiSection(vm: AppViewModel) {
     val acc = LocalAccents.current
     when (val a = vm.ai) {
         AiState.Idle -> if (vm.hasApiKey) {
-            QuietButton("Ask Claude about my sentence", { vm.askAi() }, Modifier.fillMaxWidth(), icon = Glyphs.Spark, color = cs.primary)
+            QuietButton("Ask ${vm.aiName} about my sentence", { vm.askAi() }, Modifier.fillMaxWidth(), icon = Glyphs.Spark, color = cs.primary)
         }
         AiState.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.primary)
             Spacer(Modifier.width(12.dp))
-            Text("Claude is reading your sentence…", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            Text("${vm.aiName.replaceFirstChar { it.uppercase() }} is reading your sentence…", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         }
         is AiState.Error -> Note(a.message, acc.bad)
         is AiState.Done -> {
@@ -420,7 +420,7 @@ private fun AiSection(vm: AppViewModel) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Glyphs.Spark, null, Modifier.size(16.dp), tint = c)
                     Spacer(Modifier.width(8.dp))
-                    SmallCaps("Claude", color = c)
+                    SmallCaps(if (vm.aiName == "Claude") "Claude" else "AI tutor", color = c)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(title, style = MaterialTheme.typography.titleLarge, color = c)

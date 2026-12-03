@@ -165,45 +165,64 @@ fun SettingsScreen(vm: AppViewModel) {
 }
 
 @Composable
+private fun SecretField(label: String, value: String, placeholder: String, secret: Boolean = true, onChange: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var text by remember { mutableStateOf(value) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it; onChange(it) },
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
+        singleLine = true,
+        visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth(),
+        shape = Corner,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = cs.surface, unfocusedContainerColor = cs.surface, unfocusedBorderColor = cs.outline,
+        ),
+    )
+}
+
+@Composable
 private fun AiSettings(vm: AppViewModel) {
     val s = vm.store
     val cs = MaterialTheme.colorScheme
     val acc = LocalAccents.current
-    var key by remember { mutableStateOf(s.apiKey) }
     var genCat by remember { mutableStateOf("colloquial") }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    Group("Claude (optional)") {
-        Hint(
-            "With your own API key from console.anthropic.com, Claude checks your exact wording, explains mistakes " +
-                "and writes new sentences. The key stays on this phone."
+    Group("AI tutor (optional)") {
+        Hint("An AI checks your exact wording, explains mistakes and writes new sentences. Keys stay on this phone.")
+        Segmented(
+            listOf("claude", "azure"), s.aiProvider,
+            label = { if (it == "azure") "Azure OpenAI" else "Claude" },
+            onSelect = { s.aiProvider = it; vm.bump() },
         )
-        OutlinedTextField(
-            value = key,
-            onValueChange = { key = it; s.apiKey = it; vm.bump() },
-            label = { Text("API key") },
-            placeholder = { Text("sk-ant-…") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-            shape = Corner,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = cs.surface, unfocusedContainerColor = cs.surface, unfocusedBorderColor = cs.outline,
-            ),
-        )
-        Panel(padding = 0.dp) {
-            ClaudeModels.options.forEachIndexed { i, (id, label) ->
-                if (i > 0) Hairline()
-                Row(
-                    Modifier.fillMaxWidth().clickable { s.model = id; vm.bump() }.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    RadioDot(s.model == id)
-                }
+        if (s.aiProvider == "azure") {
+            Hint("From your Azure OpenAI resource: Keys and Endpoint page, plus the name you gave the deployed model.")
+            SecretField("Endpoint", s.azureAiEndpoint, "https://….openai.azure.com", secret = false) { s.azureAiEndpoint = it; vm.bump() }
+            SecretField("Key", s.azureAiKey, "Key 1") { s.azureAiKey = it; vm.bump() }
+            SecretField("Deployment name", s.azureAiDeployment, "e.g. gpt-4.1-mini", secret = false) { s.azureAiDeployment = it; vm.bump() }
+            Panel(padding = 0.dp) {
+                SwitchRow("Ask the AI automatically", "When your answer doesn't match a saved version", s.autoAi) { s.autoAi = it; vm.bump() }
             }
-            Hairline()
-            SwitchRow("Ask Claude automatically", "When your answer doesn't match a saved version", s.autoAi) { s.autoAi = it; vm.bump() }
+        } else {
+            Hint("Uses your own API key from console.anthropic.com.")
+            SecretField("API key", s.apiKey, "sk-ant-…") { s.apiKey = it; vm.bump() }
+            Panel(padding = 0.dp) {
+                ClaudeModels.options.forEachIndexed { i, (id, label) ->
+                    if (i > 0) Hairline()
+                    Row(
+                        Modifier.fillMaxWidth().clickable { s.model = id; vm.bump() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        RadioDot(s.model == id)
+                    }
+                }
+                Hairline()
+                SwitchRow("Ask Claude automatically", "When your answer doesn't match a saved version", s.autoAi) { s.autoAi = it; vm.bump() }
+            }
         }
 
         Spacer(Modifier.height(4.dp))
@@ -213,7 +232,7 @@ private fun AiSettings(vm: AppViewModel) {
             Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.primary)
                 Spacer(Modifier.width(12.dp))
-                Text("Claude is writing sentences…", color = cs.onSurfaceVariant)
+                Text("Writing sentences…", color = cs.onSurfaceVariant)
             }
         } else {
             QuietButton(
@@ -246,44 +265,69 @@ private fun VoiceSettings(vm: AppViewModel) {
         Panel(padding = 0.dp) {
             SwitchRow("Read answers aloud", "Hear the German after each answer", s.autoSpeak) { s.autoSpeak = it; vm.bump() }
         }
-        if (sp.engines.size > 1) {
-            SmallCaps("Speech engine")
+        Segmented(
+            listOf("azure", "phone"), s.ttsSource,
+            label = { if (it == "azure") "Natural (Azure)" else "Phone voice" },
+            onSelect = { s.ttsSource = it; vm.applyVoiceSettings(); vm.bump() },
+        )
+        if (s.ttsSource == "azure") {
+            Hint("Real-sounding voices from your Azure Speech resource (free tier: about 10,000 sentences a month). Each sentence is downloaded once and kept on the phone.")
+            SecretField("Speech key", s.azureSpeechKey, "Key 1") { s.azureSpeechKey = it; vm.applyVoiceSettings(); vm.bump() }
+            SecretField("Region", s.azureSpeechRegion, "e.g. germanywestcentral", secret = false) { s.azureSpeechRegion = it; vm.applyVoiceSettings(); vm.bump() }
+            SmallCaps("Voice — tap to hear it")
             Panel(padding = 0.dp) {
-                sp.engines.forEachIndexed { i, (pkg, label) ->
+                com.sags.german.logic.AzureVoices.options.forEachIndexed { i, (name, label) ->
                     if (i > 0) Hairline()
                     Row(
-                        Modifier.fillMaxWidth().clickable { vm.chooseEngine(pkg) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                        Modifier.fillMaxWidth().clickable { vm.chooseAzureVoice(name); vm.bump() }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        RadioDot(sp.currentEngine == pkg)
+                        RadioDot(s.azureVoice == name)
                     }
                 }
             }
-            Hint("Google's engine usually sounds the most natural.")
-        }
-        SmallCaps("German voice — tap to hear it")
-        Panel(padding = 0.dp) {
-            if (!sp.ready) {
-                Text("Loading voices…", Modifier.padding(16.dp), color = cs.onSurfaceVariant)
-            } else {
-                val options = listOf(null to ("Default" to "Whatever the engine picks")) +
-                    sp.voices.map { it.name to (it.label to it.detail) }
-                options.forEachIndexed { i, (name, texts) ->
-                    if (i > 0) Hairline()
-                    Row(
-                        Modifier.fillMaxWidth().clickable { vm.chooseVoice(name); vm.bump() }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(texts.first, style = MaterialTheme.typography.titleMedium)
-                            Text(texts.second, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        } else {
+            if (sp.engines.size > 1) {
+                SmallCaps("Speech engine")
+                Panel(padding = 0.dp) {
+                    sp.engines.forEachIndexed { i, (pkg, label) ->
+                        if (i > 0) Hairline()
+                        Row(
+                            Modifier.fillMaxWidth().clickable { vm.chooseEngine(pkg) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            RadioDot(sp.currentEngine == pkg)
                         }
-                        RadioDot(s.ttsVoice == name)
                     }
                 }
             }
+            SmallCaps("German voice — tap to hear it")
+            Panel(padding = 0.dp) {
+                if (!sp.ready) {
+                    Text("Loading voices…", Modifier.padding(16.dp), color = cs.onSurfaceVariant)
+                } else {
+                    val options = listOf(null to ("Default" to "Whatever the engine picks")) +
+                        sp.voices.map { it.name to (it.label to it.detail) }
+                    options.forEachIndexed { i, (name, texts) ->
+                        if (i > 0) Hairline()
+                        Row(
+                            Modifier.fillMaxWidth().clickable { vm.chooseVoice(name); vm.bump() }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(texts.first, style = MaterialTheme.typography.titleMedium)
+                                Text(texts.second, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                            }
+                            RadioDot(s.ttsVoice == name)
+                        }
+                    }
+                }
+            }
+            QuietButton("More voices (Android settings)", { Speaker.openSystemSettings(context) }, Modifier.fillMaxWidth())
         }
         SmallCaps("Speed")
         val rates = listOf(0.75f, 0.95f, 1.15f)
@@ -292,11 +336,6 @@ private fun VoiceSettings(vm: AppViewModel) {
             label = { when (it) { 0.75f -> "Slower"; 0.95f -> "Normal"; else -> "Faster" } },
             onSelect = { vm.chooseRate(it); vm.bump() },
         )
-        QuietButton(
-            "More voices (Android settings)", { Speaker.openSystemSettings(context) },
-            Modifier.fillMaxWidth(),
-        )
-        Hint("In Android's settings you can switch to Google's engine and download higher-quality German voices.")
     }
 }
 

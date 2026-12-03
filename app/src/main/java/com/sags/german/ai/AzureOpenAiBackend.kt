@@ -1,0 +1,83 @@
+package com.sags.german.ai
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * GPT models on Azure OpenAI (paid from the user's Azure credit), via the REST chat-completions API.
+ * [endpoint] is the resource URL from the Azure portal, [deployment] the name given to the deployed model.
+ */
+class AzureOpenAiBackend(endpoint: String, private val apiKey: String, private val deployment: String) : AiBackend {
+
+    private val base = normalizeEndpoint(endpoint)
+
+    companion object {
+        private const val API_VERSION = "2024-10-21"
+
+        /** Accepts the plain resource URL or a full "target URI" copied from the portal. */
+        fun normalizeEndpoint(raw: String): String {
+            var e = raw.trim().trimEnd('/')
+            if (!e.startsWith("http")) e = "https://$e"
+            val cut = listOf("/openai", "/api/projects", "/models").map { e.indexOf(it) }.filter { it > 8 }.minOrNull()
+            return if (cut != null) e.substring(0, cut) else e
+        }
+    }
+
+    override suspend fun complete(system: String, user: String, maxTokens: Long, longTask: Boolean): String =
+        withContext(Dispatchers.IO) {
+            val url = "$base/openai/deployments/${deployment.trim()}/chat/completions?api-version=$API_VERSION"
+            val messages = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", system))
+                .put(JSONObject().put("role", "user").put("content", user))
+            // newer models want max_completion_tokens, some older ones only know max_tokens
+            var body = JSONObject().put("messages", messages).put("max_completion_tokens", maxTokens)
+            var (code, text) = post(url, body)
+            if (code == 400 && text.contains("max_completion_tokens")) {
+                body = JSONObject().put("messages", messages).put("max_tokens", maxTokens)
+                val retry = post(url, body); code = retry.first; text = retry.second
+            }
+            when (code) {
+                200 -> Unit
+                401, 403 -> throw AiException("Azure rejected the key. Check the Azure OpenAI key in Settings.")
+                404 -> throw AiException("Azure couldn't find the deployment \"$deployment\". Check the endpoint and deployment name.")
+                429 -> throw AiException("Azure rate limit reached – wait a moment and try again.")
+                else -> throw AiException("Azure OpenAI error ($code): ${errorMessage(text)}")
+            }
+            val choice = JSONObject(text).optJSONArray("choices")?.optJSONObject(0)
+                ?: throw AiException("Azure OpenAI returned no answer.")
+            if (choice.optString("finish_reason") == "content_filter") {
+                throw AiException("Azure's content filter blocked this answer.")
+            }
+            choice.optJSONObject("message")?.optString("content").orEmpty()
+        }
+
+    private fun post(url: String, body: JSONObject): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 15_000
+            c.readTimeout = 180_000
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("api-key", apiKey.trim())
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            val stream = if (code in 200..299) c.inputStream else c.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            return code to text
+        } catch (e: IOException) {
+            throw AiException("No connection to Azure. Are you online? (${e.javaClass.simpleName})")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun errorMessage(text: String): String =
+        runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrNull()?.take(200)
+            ?: text.take(200)
+}
