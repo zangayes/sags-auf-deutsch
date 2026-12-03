@@ -110,7 +110,9 @@ class Store(context: Context) {
         set(v) = p.edit().putString("tts_source", v).apply()
 
     var azureVoice: String
-        get() = p.getString("az_voice", null) ?: com.sags.german.logic.AzureVoices.DEFAULT
+        get() = p.getString("az_voice", null)
+            ?.takeIf { v -> com.sags.german.logic.AzureVoices.options.any { it.first == v } }
+            ?: com.sags.german.logic.AzureVoices.DEFAULT
         set(v) = p.edit().putString("az_voice", v).apply()
 
     /** "azure" (models in Microsoft Foundry) or "claude". Azure by default once set up. */

@@ -303,19 +303,12 @@ private fun VoiceSettings(vm: AppViewModel) {
                 else "Fill in the Azure box above first – until then the phone voice is used."
             )
             SmallCaps("Voice — tap to hear it")
-            Panel(padding = 0.dp) {
-                com.sags.german.logic.AzureVoices.options.forEachIndexed { i, (name, label) ->
-                    if (i > 0) Hairline()
-                    Row(
-                        Modifier.fillMaxWidth().clickable { vm.chooseAzureVoice(name); vm.bump() }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        RadioDot(s.azureVoice == name)
-                    }
-                }
-            }
+            Segmented(
+                com.sags.german.logic.AzureVoices.options.map { it.first }, s.azureVoice,
+                label = { name -> com.sags.german.logic.AzureVoices.options.first { it.first == name }.second.substringBefore(" ·") },
+                onSelect = { vm.chooseAzureVoice(it) },
+            )
+            Hint(com.sags.german.logic.AzureVoices.options.firstOrNull { it.first == s.azureVoice }?.second ?: "")
         } else {
             if (sp.engines.size > 1) {
                 SmallCaps("Speech engine")
@@ -332,28 +325,13 @@ private fun VoiceSettings(vm: AppViewModel) {
                     }
                 }
             }
-            SmallCaps("German voice — tap to hear it")
-            Panel(padding = 0.dp) {
-                if (!sp.ready) {
-                    Text("Loading voices…", Modifier.padding(16.dp), color = cs.onSurfaceVariant)
-                } else {
-                    val options = listOf(null to ("Default" to "Whatever the engine picks")) +
-                        sp.voices.map { it.name to (it.label to it.detail) }
-                    options.forEachIndexed { i, (name, texts) ->
-                        if (i > 0) Hairline()
-                        Row(
-                            Modifier.fillMaxWidth().clickable { vm.chooseVoice(name); vm.bump() }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(texts.first, style = MaterialTheme.typography.titleMedium)
-                                Text(texts.second, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                            }
-                            RadioDot(s.ttsVoice == name)
-                        }
-                    }
-                }
+            SmallCaps("German voice")
+            if (!sp.ready) {
+                Text("Loading voices…", color = cs.onSurfaceVariant)
+            } else {
+                val options = listOf(Triple<String?, String, String>(null, "Default", "Whatever the engine picks")) +
+                    sp.voices.map { Triple<String?, String, String>(it.name, it.label, it.detail) }
+                CollapsibleChoice(options, s.ttsVoice) { vm.chooseVoice(it) }
             }
             QuietButton("More voices (Android settings)", { Speaker.openSystemSettings(context) }, Modifier.fillMaxWidth())
         }
@@ -364,6 +342,43 @@ private fun VoiceSettings(vm: AppViewModel) {
             label = { when (it) { 0.75f -> "Slower"; 0.95f -> "Normal"; else -> "Faster" } },
             onSelect = { vm.chooseRate(it); vm.bump() },
         )
+    }
+}
+
+/** Shows only the current choice; tapping opens the list, choosing closes it again. */
+@Composable
+private fun <T> CollapsibleChoice(options: List<Triple<T, String, String>>, selected: T, onSelect: (T) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var open by remember { mutableStateOf(false) }
+    Panel(padding = 0.dp) {
+        if (!open) {
+            val current = options.firstOrNull { it.first == selected } ?: options.first()
+            Row(
+                Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(current.second, style = MaterialTheme.typography.titleMedium)
+                    Text(current.third, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                }
+                Text("Change", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+            }
+        } else {
+            options.forEachIndexed { i, (value, title, detail) ->
+                if (i > 0) Hairline()
+                Row(
+                    Modifier.fillMaxWidth().clickable { onSelect(value); open = false }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        Text(detail, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    }
+                    RadioDot(value == selected)
+                }
+            }
+        }
     }
 }
 

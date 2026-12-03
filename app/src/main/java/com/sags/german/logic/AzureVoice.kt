@@ -13,16 +13,9 @@ import java.security.MessageDigest
 object AzureVoices {
     /** name to label – German, Austrian and Swiss voices. */
     val options = listOf(
-        "de-DE-KatjaNeural" to "Katja · German, female",
-        "de-DE-ConradNeural" to "Conrad · German, male",
-        "de-DE-SeraphinaMultilingualNeural" to "Seraphina · German, female, very natural",
-        "de-DE-FlorianMultilingualNeural" to "Florian · German, male, very natural",
-        "de-DE-AmalaNeural" to "Amala · German, female",
-        "de-DE-KillianNeural" to "Killian · German, male",
-        "de-AT-IngridNeural" to "Ingrid · Austrian, female",
-        "de-AT-JonasNeural" to "Jonas · Austrian, male",
+        "de-DE-SeraphinaMultilingualNeural" to "Seraphina · German, female",
+        "de-DE-FlorianMultilingualNeural" to "Florian · German, male",
         "de-CH-LeniNeural" to "Leni · Swiss, female",
-        "de-CH-JanNeural" to "Jan · Swiss, male",
     )
     const val DEFAULT = "de-DE-SeraphinaMultilingualNeural"
 }
