@@ -57,8 +57,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Applies the voice settings (Azure neural voice or the phone voice). */
     fun applyVoiceSettings() {
-        val useAzure = store.ttsSource == "azure" && store.azureSpeechKey.isNotBlank() && store.azureSpeechRegion.isNotBlank()
-        speaker.configureAzure(if (useAzure) AzureVoiceConfig(store.azureSpeechKey, store.azureSpeechRegion, store.azureVoice) else null)
+        val useAzure = store.ttsSource == "azure" && store.azureConfigured
+        speaker.configureAzure(if (useAzure) AzureVoiceConfig(store.azureKey, store.azureEndpoint, store.azureVoice) else null)
+    }
+
+    data class AzureTest(val aiOk: Boolean, val aiMessage: String, val voiceOk: Boolean, val voiceMessage: String)
+
+    var azureTest by mutableStateOf<AzureTest?>(null); private set
+    var azureTesting by mutableStateOf(false); private set
+
+    /** Checks the Azure endpoint + key: one tiny AI request and one voice clip. */
+    fun testAzure() {
+        if (!store.azureConfigured) return
+        azureTesting = true; azureTest = null
+        applyVoiceSettings()
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val ai = try {
+                AzureOpenAiBackend(store.azureEndpoint, store.azureKey, store.azureDeployment)
+                    .complete("Reply with exactly: OK", "Connection test", 200, longTask = false)
+                true to "AI tutor works (model \"${store.azureDeployment}\")."
+            } catch (e: Exception) { false to (e.message ?: "AI test failed.") }
+            val sample = "Alles klar, die Verbindung funktioniert."
+            val voice = try {
+                com.sags.german.logic.AzureVoice(app).audio(store.azureKey, store.azureEndpoint, store.azureVoice, store.ttsRate, sample)
+                if (store.ttsSource == "azure") speaker.speak(sample)
+                true to "Natural voices work."
+            } catch (e: Exception) { false to (e.message ?: "Voice test failed.") }
+            azureTest = AzureTest(ai.first, ai.second, voice.first, voice.second)
+            azureTesting = false
+        }
     }
 
     fun chooseAzureVoice(name: String) {
@@ -175,8 +203,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val current: Item? get() = items.getOrNull(index)
     /** The AI chosen in Settings, or null when its keys are missing. */
     fun aiBackend(): AiBackend? = when (store.aiProvider) {
-        "azure" -> if (store.azureAiEndpoint.isNotBlank() && store.azureAiKey.isNotBlank() && store.azureAiDeployment.isNotBlank())
-            AzureOpenAiBackend(store.azureAiEndpoint, store.azureAiKey, store.azureAiDeployment) else null
+        "azure" -> if (store.azureConfigured) AzureOpenAiBackend(store.azureEndpoint, store.azureKey, store.azureDeployment) else null
         else -> if (store.apiKey.isNotBlank()) ClaudeBackend(store.apiKey, store.model) else null
     }
 

@@ -57,7 +57,9 @@ opens Android's install confirmation. Ask the user before releasing.
 - `logic/` – `Matcher` (lenient answer checking, unit-tested), `SessionBuilder`, `Speaker` (phone TTS, or Azure neural
   voices via `AzureVoice`, cached as mp3 in the app cache)
 - `ai/` – optional AI tutor: `Tutor` (prompts + parsing) over an `AiBackend`: `ClaudeBackend` (Anthropic Java SDK) or
-  `AzureOpenAiBackend` (REST, the user's Azure for Students credit; allowed regions there: swedencentral, belgiumcentral,
+  `AzureOpenAiBackend` (REST, the user's Azure for Students credit, Foundry resource "sags", deployment gpt-4.1-mini;
+  one endpoint + key in Settings serve both the AI and the voices at <resource>/tts/cognitiveservices/v1;
+  allowed regions: swedencentral, belgiumcentral,
   italynorth, denmarkeast, austriaeast). Keys are entered in Settings, never in code (the repo is public).
 - `update/Updater` – downloads sentences and app releases from GitHub
 - `notify/` – daily streak reminder (`Reminder`) and starred-sentence reminders (`Stars`: 2 h → 1 d → 3 d → 7 d → 14 d, quiet 22–08), both AlarmManager

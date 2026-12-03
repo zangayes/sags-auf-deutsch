@@ -18,7 +18,7 @@ import java.io.File
 import java.util.Locale
 
 /** Azure Speech settings; null = use the phone's own voice. */
-data class AzureVoiceConfig(val key: String, val region: String, val voice: String)
+data class AzureVoiceConfig(val key: String, val endpoint: String, val voice: String)
 
 /** A German voice the user can pick. */
 data class VoiceOption(val name: String, val label: String, val detail: String)
@@ -108,7 +108,7 @@ class Speaker(context: Context, engine: String?, private var voiceName: String?,
         val az = azure ?: return phoneSpeak(text)
         scope.launch {
             try {
-                play(azureVoice.audio(az.key, az.region, az.voice, rate, text))
+                play(azureVoice.audio(az.key, az.endpoint, az.voice, rate, text))
             } catch (e: Exception) {
                 val msg = e.message ?: "Azure voice failed."
                 if (msg != lastError) { lastError = msg; onError?.invoke(msg) }
@@ -121,7 +121,7 @@ class Speaker(context: Context, engine: String?, private var voiceName: String?,
     fun prefetch(text: String) {
         val az = azure ?: return
         if (azureVoice.cached(az.voice, rate, text) != null) return
-        scope.launch { runCatching { azureVoice.audio(az.key, az.region, az.voice, rate, text) } }
+        scope.launch { runCatching { azureVoice.audio(az.key, az.endpoint, az.voice, rate, text) } }
     }
 
     private fun phoneSpeak(text: String) {

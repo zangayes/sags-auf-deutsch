@@ -48,6 +48,7 @@ import com.sags.german.Screen
 import com.sags.german.ai.ClaudeModels
 import com.sags.german.logic.Speaker
 import com.sags.german.data.Categories
+import com.sags.german.data.Store
 
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
@@ -139,6 +140,8 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             }
 
+            AzureSettings(vm)
+
             VoiceSettings(vm)
 
             AiSettings(vm)
@@ -183,6 +186,32 @@ private fun SecretField(label: String, value: String, placeholder: String, secre
     )
 }
 
+/** One endpoint + key for everything Azure (AI tutor and natural voices). */
+@Composable
+private fun AzureSettings(vm: AppViewModel) {
+    val s = vm.store
+    val cs = MaterialTheme.colorScheme
+    val acc = LocalAccents.current
+    Group("Azure (Microsoft Foundry)") {
+        Hint("Paste these two once from the Foundry home page – they're used for the AI tutor and the natural voices. Any of the endpoint URLs shown there works.")
+        SecretField("Endpoint", s.azureEndpoint, "https://….openai.azure.com", secret = false) { s.azureEndpoint = it; vm.applyVoiceSettings() }
+        SecretField("API key", s.azureKey, "API key") { s.azureKey = it; vm.applyVoiceSettings() }
+        if (vm.azureTesting) {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.primary)
+                Spacer(Modifier.width(12.dp))
+                Text("Testing…", color = cs.onSurfaceVariant)
+            }
+        } else {
+            QuietButton("Test connection", { vm.testAzure() }, Modifier.fillMaxWidth(), enabled = s.azureConfigured)
+        }
+        vm.azureTest?.let { t ->
+            Note(t.aiMessage, if (t.aiOk) acc.good else acc.bad)
+            Note(t.voiceMessage, if (t.voiceOk) acc.good else acc.bad)
+        }
+    }
+}
+
 @Composable
 private fun AiSettings(vm: AppViewModel) {
     val s = vm.store
@@ -195,14 +224,12 @@ private fun AiSettings(vm: AppViewModel) {
         Hint("An AI checks your exact wording, explains mistakes and writes new sentences. Keys stay on this phone.")
         Segmented(
             listOf("claude", "azure"), s.aiProvider,
-            label = { if (it == "azure") "Azure OpenAI" else "Claude" },
+            label = { if (it == "azure") "Azure" else "Claude" },
             onSelect = { s.aiProvider = it; vm.bump() },
         )
         if (s.aiProvider == "azure") {
-            Hint("From Microsoft Foundry: the API key, the Azure OpenAI endpoint, and the name of a deployed model (any chat model works, not only GPT).")
-            SecretField("Endpoint", s.azureAiEndpoint, "https://….openai.azure.com", secret = false) { s.azureAiEndpoint = it; vm.bump() }
-            SecretField("Key", s.azureAiKey, "Key 1") { s.azureAiKey = it; vm.bump() }
-            SecretField("Deployment name", s.azureAiDeployment, "the name of your deployed model", secret = false) { s.azureAiDeployment = it; vm.bump() }
+            if (!s.azureConfigured) Hint("Fill in the Azure box above first.")
+            SecretField("Model (deployment name)", s.azureDeployment, Store.DEFAULT_DEPLOYMENT, secret = false) { s.azureDeployment = it }
             Panel(padding = 0.dp) {
                 SwitchRow("Ask the AI automatically", "When your answer doesn't match a saved version", s.autoAi) { s.autoAi = it; vm.bump() }
             }
@@ -271,9 +298,10 @@ private fun VoiceSettings(vm: AppViewModel) {
             onSelect = { s.ttsSource = it; vm.applyVoiceSettings(); vm.bump() },
         )
         if (s.ttsSource == "azure") {
-            Hint("Real-sounding voices from your Azure Speech resource (free tier: about 10,000 sentences a month). Each sentence is downloaded once and kept on the phone.")
-            SecretField("Speech key", s.azureSpeechKey, "Key 1") { s.azureSpeechKey = it; vm.applyVoiceSettings(); vm.bump() }
-            SecretField("Region", s.azureSpeechRegion, "e.g. germanywestcentral", secret = false) { s.azureSpeechRegion = it; vm.applyVoiceSettings(); vm.bump() }
+            Hint(
+                if (s.azureConfigured) "Real-sounding voices from your Azure resource. Each sentence is downloaded once and kept on the phone."
+                else "Fill in the Azure box above first – until then the phone voice is used."
+            )
             SmallCaps("Voice — tap to hear it")
             Panel(padding = 0.dp) {
                 com.sags.german.logic.AzureVoices.options.forEachIndexed { i, (name, label) ->

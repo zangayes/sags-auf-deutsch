@@ -1,6 +1,8 @@
 package com.sags.german.data
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.mutableIntStateOf
 import org.json.JSONObject
 import java.time.LocalDate
 
@@ -9,14 +11,30 @@ data class Srs(val box: Int, val due: Long)
 
 /**
  * All persistent state, backed by SharedPreferences.
+ *
+ * Every read goes through [p], which also reads a Compose state counter, and every write bumps that
+ * counter. So any screen showing a stored value redraws as soon as the value changes – no manual refresh.
  */
 class Store(context: Context) {
-    private val p = context.getSharedPreferences("sags", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("sags", Context.MODE_PRIVATE)
+    private val changes = mutableIntStateOf(0)
+    // kept as a field: SharedPreferences only holds listeners weakly
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> changes.intValue++ }
+    private val p: SharedPreferences
+        get() { changes.intValue; return prefs }
+
+    init { prefs.registerOnSharedPreferenceChangeListener(listener) }
 
     companion object {
         /** Days until the next review, indexed by box after a correct answer. */
         val INTERVALS = intArrayOf(1, 1, 3, 7, 14, 30, 60, 120)
         const val MAX_FREEZES = 2
+        const val DEFAULT_DEPLOYMENT = "gpt-4.1-mini"
+
+        fun fixDeployment(raw: String): String {
+            val t = raw.trim().replace(" ", "")
+            return Regex("""^(gpt|GPT)(\d)""").replace(t) { "gpt-" + it.groupValues[2] }
+        }
         fun today(): Long = LocalDate.now().toEpochDay()
     }
 
@@ -70,39 +88,35 @@ class Store(context: Context) {
         get() = p.getFloat("tts_rate", 0.95f)
         set(v) = p.edit().putFloat("tts_rate", v).apply()
 
-    /** "phone" (Android text-to-speech) or "azure" (Azure Speech neural voices). */
+    // ---------- Azure (Microsoft Foundry): one endpoint + key for the AI tutor and the voices ----------
+    var azureEndpoint: String
+        get() = p.getString("az_ai_endpoint", "") ?: ""
+        set(v) = p.edit().putString("az_ai_endpoint", v.trim()).apply()
+
+    var azureKey: String
+        get() = (p.getString("az_ai_key", "") ?: "").ifBlank { p.getString("az_speech_key", "") ?: "" }
+        set(v) = p.edit().putString("az_ai_key", v.trim()).apply()
+
+    val azureConfigured: Boolean get() = azureEndpoint.isNotBlank() && azureKey.isNotBlank()
+
+    /** Name of the deployed chat model; "gpt4.1-mini"-style typos are corrected to "gpt-4.1-mini". */
+    var azureDeployment: String
+        get() = fixDeployment(p.getString("az_ai_deployment", "") ?: "").ifBlank { DEFAULT_DEPLOYMENT }
+        set(v) = p.edit().putString("az_ai_deployment", v.trim()).apply()
+
+    /** "azure" (natural neural voices) or "phone" (Android text-to-speech). Azure by default once set up. */
     var ttsSource: String
-        get() = p.getString("tts_source", "phone") ?: "phone"
+        get() = p.getString("tts_source", null) ?: if (azureConfigured) "azure" else "phone"
         set(v) = p.edit().putString("tts_source", v).apply()
-
-    var azureSpeechKey: String
-        get() = p.getString("az_speech_key", "") ?: ""
-        set(v) = p.edit().putString("az_speech_key", v.trim()).apply()
-
-    var azureSpeechRegion: String
-        get() = p.getString("az_speech_region", "") ?: ""
-        set(v) = p.edit().putString("az_speech_region", v.trim().lowercase().replace(" ", "")).apply()
 
     var azureVoice: String
         get() = p.getString("az_voice", null) ?: com.sags.german.logic.AzureVoices.DEFAULT
         set(v) = p.edit().putString("az_voice", v).apply()
 
-    /** "claude" or "azure" (GPT models on Azure OpenAI). */
+    /** "azure" (models in Microsoft Foundry) or "claude". Azure by default once set up. */
     var aiProvider: String
-        get() = p.getString("ai_provider", "claude") ?: "claude"
+        get() = p.getString("ai_provider", null) ?: if (azureConfigured) "azure" else "claude"
         set(v) = p.edit().putString("ai_provider", v).apply()
-
-    var azureAiEndpoint: String
-        get() = p.getString("az_ai_endpoint", "") ?: ""
-        set(v) = p.edit().putString("az_ai_endpoint", v.trim()).apply()
-
-    var azureAiKey: String
-        get() = p.getString("az_ai_key", "") ?: ""
-        set(v) = p.edit().putString("az_ai_key", v.trim()).apply()
-
-    var azureAiDeployment: String
-        get() = p.getString("az_ai_deployment", "") ?: ""
-        set(v) = p.edit().putString("az_ai_deployment", v.trim()).apply()
 
     /** "system", "light" or "dark". */
     var themeMode: String

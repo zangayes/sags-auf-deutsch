@@ -25,3 +25,11 @@ class AzureEndpointTest {
         n("  https://sags.cognitiveservices.azure.com/  "),
     )
 }
+
+class DeploymentNameTest {
+    private fun f(s: String) = com.sags.german.data.Store.fixDeployment(s)
+    @Test fun missingHyphen() = assertEquals("gpt-4.1-mini", f("gpt4.1-mini"))
+    @Test fun alreadyRight() = assertEquals("gpt-4.1-mini", f("gpt-4.1-mini"))
+    @Test fun spacesAndCase() = assertEquals("gpt-4o-mini", f(" GPT4o-mini "))
+    @Test fun otherModelsUntouched() = assertEquals("DeepSeek-V3", f("DeepSeek-V3"))
+}

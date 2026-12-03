@@ -42,14 +42,15 @@ class AzureVoice(context: Context) {
     fun cached(voice: String, rate: Float, text: String): File? =
         cacheFile(voice, rate, text).takeIf { it.exists() && it.length() > 0 }
 
-    suspend fun audio(key: String, region: String, voice: String, rate: Float, text: String): File =
+    /** [endpoint]: any URL of the Foundry / Azure AI resource – the voices are served from the same resource. */
+    suspend fun audio(key: String, endpoint: String, voice: String, rate: Float, text: String): File =
         withContext(Dispatchers.IO) {
             cached(voice, rate, text)?.let { return@withContext it }
             val locale = voice.split("-").take(2).joinToString("-")
             val pct = ((rate - 0.95f) * 100).toInt().coerceIn(-50, 50)
             val ssml = """<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="$locale">""" +
                 """<voice name="$voice"><prosody rate="${if (pct >= 0) "+" else ""}$pct%">${escape(text)}</prosody></voice></speak>"""
-            val url = "https://${region.trim().lowercase()}.tts.speech.microsoft.com/cognitiveservices/v1"
+            val url = com.sags.german.ai.AzureOpenAiBackend.normalizeEndpoint(endpoint) + "/tts/cognitiveservices/v1"
             val c = URL(url).openConnection() as HttpURLConnection
             try {
                 c.requestMethod = "POST"
@@ -62,8 +63,9 @@ class AzureVoice(context: Context) {
                 c.outputStream.use { it.write(ssml.toByteArray(Charsets.UTF_8)) }
                 when (val code = c.responseCode) {
                     200 -> Unit
-                    401, 403 -> throw AzureSpeechException("Azure Speech rejected the key – check key and region in Settings.")
-                    400 -> throw AzureSpeechException("Azure Speech didn't accept the voice \"$voice\".")
+                    401, 403 -> throw AzureSpeechException("Azure rejected the key for voices – check the Azure key in Settings.")
+                    400 -> throw AzureSpeechException("Azure didn't accept the voice \"$voice\".")
+                    404 -> throw AzureSpeechException("No Azure voices at this endpoint – check the endpoint in Settings.")
                     429 -> throw AzureSpeechException("Azure Speech free limit reached for now – using the phone voice.")
                     else -> throw AzureSpeechException("Azure Speech error ($code).")
                 }
