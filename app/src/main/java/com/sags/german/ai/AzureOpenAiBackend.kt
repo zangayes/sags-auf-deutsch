@@ -30,16 +30,26 @@ class AzureOpenAiBackend(endpoint: String, private val apiKey: String, private v
 
     override suspend fun complete(system: String, user: String, maxTokens: Long, longTask: Boolean): String =
         withContext(Dispatchers.IO) {
-            val url = "$base/openai/deployments/${deployment.trim()}/chat/completions?api-version=$API_VERSION"
+            val name = deployment.trim()
             val messages = JSONArray()
                 .put(JSONObject().put("role", "system").put("content", system))
                 .put(JSONObject().put("role", "user").put("content", user))
+            fun body(tokenField: String) = JSONObject()
+                .put("model", name).put("messages", messages).put(tokenField, maxTokens)
+
+            // The v1 API works for every model deployed in Foundry (also non-OpenAI ones sold by Azure);
+            // older resources only know the per-deployment URL, so fall back to that on 404.
+            val v1 = "$base/openai/v1/chat/completions"
+            val classic = "$base/openai/deployments/$name/chat/completions?api-version=$API_VERSION"
+            var url = v1
+            var (code, text) = post(url, body("max_completion_tokens"))
+            if (code == 404) {
+                url = classic
+                val r = post(url, body("max_completion_tokens")); code = r.first; text = r.second
+            }
             // newer models want max_completion_tokens, some older ones only know max_tokens
-            var body = JSONObject().put("messages", messages).put("max_completion_tokens", maxTokens)
-            var (code, text) = post(url, body)
             if (code == 400 && text.contains("max_completion_tokens")) {
-                body = JSONObject().put("messages", messages).put("max_tokens", maxTokens)
-                val retry = post(url, body); code = retry.first; text = retry.second
+                val r = post(url, body("max_tokens")); code = r.first; text = r.second
             }
             when (code) {
                 200 -> Unit

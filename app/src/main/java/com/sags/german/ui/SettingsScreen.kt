@@ -199,10 +199,10 @@ private fun AiSettings(vm: AppViewModel) {
             onSelect = { s.aiProvider = it; vm.bump() },
         )
         if (s.aiProvider == "azure") {
-            Hint("From your Azure OpenAI resource: Keys and Endpoint page, plus the name you gave the deployed model.")
+            Hint("From Microsoft Foundry: the API key, the Azure OpenAI endpoint, and the name of a deployed model (any chat model works, not only GPT).")
             SecretField("Endpoint", s.azureAiEndpoint, "https://….openai.azure.com", secret = false) { s.azureAiEndpoint = it; vm.bump() }
             SecretField("Key", s.azureAiKey, "Key 1") { s.azureAiKey = it; vm.bump() }
-            SecretField("Deployment name", s.azureAiDeployment, "e.g. gpt-4.1-mini", secret = false) { s.azureAiDeployment = it; vm.bump() }
+            SecretField("Deployment name", s.azureAiDeployment, "the name of your deployed model", secret = false) { s.azureAiDeployment = it; vm.bump() }
             Panel(padding = 0.dp) {
                 SwitchRow("Ask the AI automatically", "When your answer doesn't match a saved version", s.autoAi) { s.autoAi = it; vm.bump() }
             }
