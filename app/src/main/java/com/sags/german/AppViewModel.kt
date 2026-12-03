@@ -89,6 +89,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun usePhoneVoice() {
+        store.ttsSource = "phone"
+        applyVoiceSettings()
+        speaker.speak("Hallo! So klinge ich. Lass es dir schmecken!")
+    }
+
     fun chooseAzureVoice(name: String) {
         store.azureVoice = name
         applyVoiceSettings()

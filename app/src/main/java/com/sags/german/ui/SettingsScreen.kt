@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -39,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -290,28 +292,34 @@ private fun VoiceSettings(vm: AppViewModel) {
     val sp = vm.speaker
     Group("Voice") {
         Panel(padding = 0.dp) {
-            SwitchRow("Read answers aloud", "Hear the German after each answer", s.autoSpeak) { s.autoSpeak = it; vm.bump() }
+            SwitchRow("Read answers aloud", "Hear the German after each answer", s.autoSpeak) { s.autoSpeak = it }
         }
-        Segmented(
-            listOf("azure", "phone"), s.ttsSource,
-            label = { if (it == "azure") "Natural (Azure)" else "Phone voice" },
-            onSelect = { s.ttsSource = it; vm.applyVoiceSettings(); vm.bump() },
-        )
-        if (s.ttsSource == "azure") {
-            Hint(
-                if (s.azureConfigured) "Real-sounding voices from your Azure resource. Each sentence is downloaded once and kept on the phone."
-                else "Fill in the Azure box above first – until then the phone voice is used."
-            )
-            SmallCaps("Voice — tap to hear it")
-            Segmented(
-                com.sags.german.logic.AzureVoices.options.map { it.first }, s.azureVoice,
-                label = { name -> com.sags.german.logic.AzureVoices.options.first { it.first == name }.second.substringBefore(" ·") },
-                onSelect = { vm.chooseAzureVoice(it) },
-            )
-            Hint(com.sags.german.logic.AzureVoices.options.firstOrNull { it.first == s.azureVoice }?.second ?: "")
-        } else {
+
+        // one list = one decision: which voice. Tapping a row selects it and plays a sample.
+        // "selected" shows the voice that will really play (natural ones need the Azure box).
+        val natural = s.ttsSource == "azure" && s.azureConfigured
+        Panel(padding = 0.dp) {
+            com.sags.german.logic.AzureVoices.options.forEach { (name, label) ->
+                VoiceRow(
+                    title = label.substringBefore(" ·"),
+                    detail = "Natural · " + label.substringAfter("· "),
+                    selected = natural && s.azureVoice == name,
+                    enabled = s.azureConfigured,
+                ) { s.ttsSource = "azure"; vm.chooseAzureVoice(name) }
+                Hairline()
+            }
+            VoiceRow(
+                title = "Phone voice",
+                detail = "Built into your phone · works offline",
+                selected = !natural,
+                enabled = true,
+            ) { vm.usePhoneVoice() }
+        }
+        if (!s.azureConfigured) Hint("The natural voices need the Azure box above.")
+
+        if (!natural) {
             if (sp.engines.size > 1) {
-                SmallCaps("Speech engine")
+                SmallCaps("Phone speech engine")
                 Panel(padding = 0.dp) {
                     sp.engines.forEachIndexed { i, (pkg, label) ->
                         if (i > 0) Hairline()
@@ -325,23 +333,50 @@ private fun VoiceSettings(vm: AppViewModel) {
                     }
                 }
             }
-            SmallCaps("German voice")
-            if (!sp.ready) {
-                Text("Loading voices…", color = cs.onSurfaceVariant)
-            } else {
+            if (sp.ready) {
+                SmallCaps("Phone voice")
                 val options = listOf(Triple<String?, String, String>(null, "Default", "Whatever the engine picks")) +
                     sp.voices.map { Triple<String?, String, String>(it.name, it.label, it.detail) }
                 CollapsibleChoice(options, s.ttsVoice) { vm.chooseVoice(it) }
             }
-            QuietButton("More voices (Android settings)", { Speaker.openSystemSettings(context) }, Modifier.fillMaxWidth())
+            QuietButton("More phone voices (Android settings)", { Speaker.openSystemSettings(context) }, Modifier.fillMaxWidth())
         }
-        SmallCaps("Speed")
-        val rates = listOf(0.75f, 0.95f, 1.15f)
-        Segmented(
-            rates, rates.minByOrNull { kotlin.math.abs(it - s.ttsRate) }!!,
-            label = { when (it) { 0.75f -> "Slower"; 0.95f -> "Normal"; else -> "Faster" } },
-            onSelect = { vm.chooseRate(it); vm.bump() },
-        )
+
+        // speed: its own labelled row, so it reads as a separate setting
+        Panel(padding = 0.dp) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Speed", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.width(12.dp))
+                val rates = listOf(0.75f, 0.95f, 1.15f)
+                Segmented(
+                    rates, rates.minByOrNull { kotlin.math.abs(it - s.ttsRate) }!!,
+                    label = { when (it) { 0.75f -> "Slower"; 0.95f -> "Normal"; else -> "Faster" } },
+                    onSelect = { vm.chooseRate(it) },
+                    modifier = Modifier.width(250.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceRow(title: String, detail: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .alpha(if (enabled) 1f else 0.4f),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Glyphs.Speaker, null, Modifier.size(20.dp), tint = if (selected) cs.primary else cs.onSurfaceVariant)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        }
+        RadioDot(selected)
     }
 }
 
