@@ -37,6 +37,7 @@ object Glyphs {
     private const val STAR = "M12 3.6l2.55 5.2l5.7 0.8l-4.15 4.05l0.98 5.7L12 16.65l-5.08 2.7l0.98-5.7L3.75 9.6l5.7-0.8z"
     val Star = line("star", STAR)
     val StarFilled = solid("star_f", STAR)
+    val Trash = line("trash", "M4.5 7h15", "M9.5 7V4.5h5V7", "M6.5 7l0.9 12.5h9.2L17.5 7", "M10.2 10.5v6", "M13.8 10.5v6")
     val Mic = line("mic", "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z", "M5.5 11a6.5 6.5 0 0 0 13 0", "M12 17.5V21", "M9 21h6")
     val Speaker = line("speaker", "M4 9.5h3.5L12 5.5v13l-4.5-4H4z", "M15.5 9a4.2 4.2 0 0 1 0 6", "M18 6.5a7.8 7.8 0 0 1 0 11")
     val Moon = line("moon", "M19.5 14.5A8 8 0 1 1 9.5 4.5a6.3 6.3 0 0 0 10 10z")

@@ -233,6 +233,13 @@ class Store(context: Context) {
             .apply()
     }
 
+    // ---------- Removed sentences (the user didn't like them) ----------
+    val hiddenIds: Set<String> get() = p.getStringSet("hidden", emptySet())!!.toSet()
+
+    fun hide(id: String) = p.edit().putStringSet("hidden", hiddenIds + id).apply()
+
+    fun unhideAll() = p.edit().remove("hidden").apply()
+
     // ---------- Starred cards (reminder notifications) ----------
     /** stage = index into the reminder intervals, nextAt = epoch millis of the next reminder. */
     data class Star(val stage: Int, val nextAt: Long)

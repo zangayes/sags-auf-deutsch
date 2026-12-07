@@ -181,7 +181,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startStarReview() {
         com.sags.german.notify.Stars.cancelNotification(getApplication())
         starred = store.stars()
-        val byId = (deck + customCards).associateBy { it.id }
+        val hidden = store.hiddenIds
+        val byId = (deck + customCards).filter { it.id !in hidden }.associateBy { it.id }
         val now = System.currentTimeMillis()
         val ids = starred.entries.sortedWith(compareBy({ it.value.nextAt > now }, { it.value.nextAt })).map { it.key }
         val cards = ids.mapNotNull { byId[it] }.take(20)
@@ -218,7 +219,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun allCards(): List<Card> {
         val cats = store.categories.ifEmpty { com.sags.german.data.Categories.all.toSet() }
-        return (deck + customCards).filter { it.cat in cats }
+        val hidden = store.hiddenIds
+        return (deck + customCards).filter { it.cat in cats && it.id !in hidden }
     }
 
     fun totalCardCount() = deck.size + customCards.size
@@ -353,6 +355,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         bump()
         screen = Screen.SUMMARY
+    }
+
+    /**
+     * Removes the current sentence for good: AI-written ones are deleted, built-in ones are hidden
+     * (restorable in Settings). The round continues with the next sentence.
+     */
+    fun removeCurrent() {
+        val item = current ?: return
+        val card = item.card
+        val app = getApplication<Application>()
+        if (card.custom) {
+            customCards = customCards.filter { it.id != card.id }
+            store.customCardsJson = CardIO.toJson(customCards)
+        } else {
+            store.hide(card.id)
+        }
+        if (card.id in starred) { com.sags.german.notify.Stars.unstar(app, card.id); starred = store.stars() }
+        // drop this sentence from the rest of the round (including re-queued copies)
+        for (i in items.lastIndex downTo index) if (items[i].card.id == card.id) items.removeAt(i)
+        message = "Removed. You won't see this sentence again."
+        when {
+            index < items.size -> resetItemState()
+            sessionTotal > 0 -> finish()
+            else -> quitSession()
+        }
+    }
+
+    fun restoreHidden() {
+        store.unhideAll()
+        message = "All removed sentences are back."
     }
 
     fun quitSession() {

@@ -152,7 +152,11 @@ fun SettingsScreen(vm: AppViewModel) {
 
             var confirmReset by remember { mutableStateOf(false) }
             Group("Progress") {
-                Hint("${vm.totalCardCount()} sentences in your deck, ${vm.customCards.size} written by Claude.")
+                Hint("${vm.totalCardCount()} sentences in your deck, ${vm.customCards.size} written by AI.")
+                val hiddenCount = s.hiddenIds.size
+                if (hiddenCount > 0) {
+                    QuietButton("Restore $hiddenCount removed sentence${if (hiddenCount == 1) "" else "s"}", { vm.restoreHidden() })
+                }
                 QuietButton("Reset streak and progress", { confirmReset = true }, color = acc.bad)
             }
             if (confirmReset) {

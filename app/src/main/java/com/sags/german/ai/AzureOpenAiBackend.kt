@@ -51,6 +51,16 @@ class AzureOpenAiBackend(endpoint: String, private val apiKey: String, private v
             if (code == 400 && text.contains("max_completion_tokens")) {
                 val r = post(url, body("max_tokens")); code = r.first; text = r.second
             }
+            // some of the newest models only support the Responses API
+            if (code == 400 && RESPONSES_ONLY.any { text.contains(it, ignoreCase = true) }) {
+                val r = post(
+                    "$base/openai/v1/responses",
+                    JSONObject().put("model", name).put("instructions", system).put("input", user)
+                        .put("max_output_tokens", maxTokens),
+                )
+                code = r.first; text = r.second
+                if (code == 200) return@withContext responsesText(text)
+            }
             when (code) {
                 200 -> Unit
                 401, 403 -> throw AiException("Azure rejected the key. Check the Azure OpenAI key in Settings.")
@@ -65,6 +75,28 @@ class AzureOpenAiBackend(endpoint: String, private val apiKey: String, private v
             }
             choice.optJSONObject("message")?.optString("content").orEmpty()
         }
+
+    /** Error texts meaning "this model doesn't do chat completions, use /responses". */
+    private val RESPONSES_ONLY = listOf("OperationNotSupported", "responses api", "/responses", "chat completions operation")
+
+    /** Joins the output_text parts of a Responses API answer. */
+    private fun responsesText(text: String): String {
+        val o = JSONObject(text)
+        o.optString("output_text").takeIf { it.isNotBlank() }?.let { return it }
+        val out = StringBuilder()
+        val items = o.optJSONArray("output") ?: JSONArray()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            if (item.optString("type") != "message") continue
+            val parts = item.optJSONArray("content") ?: continue
+            for (j in 0 until parts.length()) {
+                val p = parts.optJSONObject(j) ?: continue
+                if (p.optString("type") == "output_text") out.append(p.optString("text"))
+            }
+        }
+        if (out.isEmpty()) throw AiException("The model returned no text.")
+        return out.toString()
+    }
 
     private fun post(url: String, body: JSONObject): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
