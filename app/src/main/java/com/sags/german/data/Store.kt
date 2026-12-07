@@ -115,9 +115,22 @@ class Store(context: Context) {
             ?: com.sags.german.logic.AzureVoices.DEFAULT
         set(v) = p.edit().putString("az_voice", v).apply()
 
-    /** "azure" (models in Microsoft Foundry) or "claude". Azure by default once set up. */
+    /** Free Gemini API key from aistudio.google.com and the model to use. */
+    var geminiKey: String
+        get() = p.getString("gemini_key", "") ?: ""
+        set(v) = p.edit().putString("gemini_key", v.trim()).apply()
+
+    var geminiModel: String
+        get() = (p.getString("gemini_model", "") ?: "").trim().ifBlank { com.sags.german.ai.GeminiBackend.DEFAULT_MODEL }
+        set(v) = p.edit().putString("gemini_model", v.trim()).apply()
+
+    /** "gemini" (free, Azure as backup), "azure" (models in Microsoft Foundry) or "claude". */
     var aiProvider: String
-        get() = p.getString("ai_provider", null) ?: if (azureConfigured) "azure" else "claude"
+        get() = p.getString("ai_provider", null) ?: when {
+            geminiKey.isNotBlank() -> "gemini"
+            azureConfigured -> "azure"
+            else -> "claude"
+        }
         set(v) = p.edit().putString("ai_provider", v).apply()
 
     /** "system", "light" or "dark". */

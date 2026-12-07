@@ -10,7 +10,7 @@ interface AiBackend {
     suspend fun complete(system: String, user: String, maxTokens: Long, longTask: Boolean): String
 }
 
-class AiException(message: String) : Exception(message)
+open class AiException(message: String) : Exception(message)
 
 data class AiGrade(
     val verdict: String,      // "correct" | "minor" | "wrong"

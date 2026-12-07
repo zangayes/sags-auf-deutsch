@@ -229,11 +229,21 @@ private fun AiSettings(vm: AppViewModel) {
     Group("AI tutor (optional)") {
         Hint("An AI checks your exact wording, explains mistakes and writes new sentences. Keys stay on this phone.")
         Segmented(
-            listOf("claude", "azure"), s.aiProvider,
-            label = { if (it == "azure") "Azure" else "Claude" },
-            onSelect = { s.aiProvider = it; vm.bump() },
+            listOf("gemini", "azure", "claude"), s.aiProvider,
+            label = { when (it) { "gemini" -> "Gemini"; "azure" -> "Azure"; else -> "Claude" } },
+            onSelect = { s.aiProvider = it },
         )
-        if (s.aiProvider == "azure") {
+        if (s.aiProvider == "gemini") {
+            Hint(
+                "Free key from aistudio.google.com. When Gemini's free daily limit is used up, the app switches to Azure automatically" +
+                    if (s.azureConfigured) " (model \"${s.azureDeployment}\")." else " – fill in the Azure box above for that."
+            )
+            SecretField("Gemini API key", s.geminiKey, "API key") { s.geminiKey = it }
+            SecretField("Gemini model", s.geminiModel, com.sags.german.ai.GeminiBackend.DEFAULT_MODEL, secret = false) { s.geminiModel = it }
+            Panel(padding = 0.dp) {
+                SwitchRow("Ask the AI automatically", "When your answer doesn't match a saved version", s.autoAi) { s.autoAi = it }
+            }
+        } else if (s.aiProvider == "azure") {
             if (!s.azureConfigured) Hint("Fill in the Azure box above first.")
             SecretField("Model (deployment name)", s.azureDeployment, Store.DEFAULT_DEPLOYMENT, secret = false) { s.azureDeployment = it }
             Panel(padding = 0.dp) {
@@ -257,6 +267,17 @@ private fun AiSettings(vm: AppViewModel) {
                 SwitchRow("Ask Claude automatically", "When your answer doesn't match a saved version", s.autoAi) { s.autoAi = it; vm.bump() }
             }
         }
+
+        if (vm.aiTesting) {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.primary)
+                Spacer(Modifier.width(12.dp))
+                Text("Testing…", color = cs.onSurfaceVariant)
+            }
+        } else {
+            QuietButton("Test AI tutor", { vm.testAi() }, Modifier.fillMaxWidth())
+        }
+        vm.aiTest?.let { (ok, msg) -> Note(msg, if (ok) acc.good else acc.bad) }
 
         Spacer(Modifier.height(4.dp))
         SmallCaps("Write new sentences")

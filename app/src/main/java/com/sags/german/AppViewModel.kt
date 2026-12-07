@@ -209,13 +209,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val current: Item? get() = items.getOrNull(index)
     /** The AI chosen in Settings, or null when its keys are missing. */
+    private fun azureBackend(): AiBackend? =
+        if (store.azureConfigured) AzureOpenAiBackend(store.azureEndpoint, store.azureKey, store.azureDeployment) else null
+
     fun aiBackend(): AiBackend? = when (store.aiProvider) {
-        "azure" -> if (store.azureConfigured) AzureOpenAiBackend(store.azureEndpoint, store.azureKey, store.azureDeployment) else null
+        // Gemini is free but has a daily limit: when it fails, Azure (if set up) takes over
+        "gemini" -> if (store.geminiKey.isNotBlank()) {
+            val gemini = com.sags.german.ai.GeminiBackend(store.geminiKey, store.geminiModel)
+            azureBackend()?.let { com.sags.german.ai.FallbackBackend(gemini, it) } ?: gemini
+        } else azureBackend()
+        "azure" -> azureBackend()
         else -> if (store.apiKey.isNotBlank()) ClaudeBackend(store.apiKey, store.model) else null
     }
 
     val hasApiKey: Boolean get() = aiBackend() != null
-    val aiName: String get() = if (store.aiProvider == "azure") "the AI" else "Claude"
+    val aiName: String get() = if (store.aiProvider == "claude") "Claude" else "the AI"
+
+    /** Result of the AI tutor test in Settings: ok + message. */
+    var aiTest by mutableStateOf<Pair<Boolean, String>?>(null); private set
+    var aiTesting by mutableStateOf(false); private set
+
+    /** Tests the chosen provider directly (for Gemini without the Azure backup, so problems show). */
+    fun testAi() {
+        val backend: AiBackend = when (store.aiProvider) {
+            "gemini" -> if (store.geminiKey.isNotBlank()) com.sags.german.ai.GeminiBackend(store.geminiKey, store.geminiModel) else null
+            else -> aiBackend()
+        } ?: run { aiTest = false to "Enter the key first."; return }
+        aiTesting = true; aiTest = null
+        viewModelScope.launch {
+            aiTest = try {
+                backend.complete("Reply with exactly: OK", "Connection test", 200, longTask = false)
+                true to "It works."
+            } catch (e: Exception) { false to (e.message ?: "Test failed.") }
+            aiTesting = false
+        }
+    }
 
     fun allCards(): List<Card> {
         val cats = store.categories.ifEmpty { com.sags.german.data.Categories.all.toSet() }
