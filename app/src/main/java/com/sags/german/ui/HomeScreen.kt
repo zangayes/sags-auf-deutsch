@@ -1,5 +1,16 @@
 package com.sags.german.ui
 
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.os.Build
+import android.content.pm.PackageManager
+import android.Manifest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,6 +92,10 @@ fun HomeScreen(vm: AppViewModel, dark: Boolean) {
 
         StreakPanel(vm)
 
+        NotificationPrompt(vm)
+
+        WantedToSayRow(vm)
+
         // ---- modes
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallCaps("Practice")
@@ -105,6 +120,8 @@ private fun StreakPanel(vm: AppViewModel) {
     val acc = LocalAccents.current
     val streak = s.streak
     val doneToday = s.practicedToday()
+    // answers anywhere count – rounds and nudges
+    val left = (s.dailyGoal - s.answeredToday).coerceAtLeast(1)
 
     Panel(padding = 0.dp) {
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -126,8 +143,8 @@ private fun StreakPanel(vm: AppViewModel) {
                 Text(
                     when {
                         doneToday -> "Done for today. See you tomorrow."
-                        streak > 0 -> "Practise today to keep it going."
-                        else -> "Finish one round to start a streak."
+                        streak > 0 -> "$left more answers today keep it going."
+                        else -> "Answer ${s.dailyGoal} sentences today to start a streak."
                     },
                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
                 )
@@ -259,6 +276,55 @@ private fun StarredRow(vm: AppViewModel) {
                 )
             }
             Text("Review", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+        }
+    }
+}
+
+/** Asks once for the notification permission while nudges are on but not allowed yet. */
+@Composable
+private fun NotificationPrompt(vm: AppViewModel) {
+    if (Build.VERSION.SDK_INT < 33 || vm.store.nudgeLevel == "off") return
+    val context = LocalContext.current
+    var granted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        granted = ok
+        if (ok) com.sags.german.notify.Nudges.schedule(context)
+    }
+    if (granted) return
+    Panel {
+        Text("Let me nudge you", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "A few quick quizzes a day, whenever you have a minute – answer right in the notification.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        PrimaryButton("Allow notifications", { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) })
+    }
+}
+
+/** Entry to "I wanted to say …" – the user's own phrases. */
+@Composable
+private fun WantedToSayRow(vm: AppViewModel) {
+    val cs = MaterialTheme.colorScheme
+    val count = vm.myPhrases.size
+    Panel(padding = 0.dp) {
+        Row(
+            Modifier.fillMaxWidth().height(68.dp).clickable { vm.screen = Screen.MY_PHRASES }.padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Glyphs.Pen, null, Modifier.size(24.dp), tint = cs.primary)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text("I wanted to say …", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (count == 0) "Turn what you couldn't say into practice" else "$count of your own phrases in practice",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1,
+                )
+            }
+            Text("Add", style = MaterialTheme.typography.labelLarge, color = cs.primary)
         }
     }
 }

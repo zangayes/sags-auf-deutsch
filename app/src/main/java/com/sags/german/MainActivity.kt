@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     // a new day may have started while the app was in the background
                     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                         if (vm.store.refreshStreak() > 0) vm.message = "A streak freeze saved your streak."
+                        com.sags.german.notify.Nudges.ensureScheduled(this@MainActivity)
                         vm.bump()
                     }
                     LaunchedEffect(vm.message) {
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
                         Screen.PRACTICE -> PracticeScreen(vm)
                         Screen.SUMMARY -> SummaryScreen(vm)
                         Screen.SETTINGS -> SettingsScreen(vm)
+                        Screen.MY_PHRASES -> com.sags.german.ui.MyPhrasesScreen(vm)
                     }
                 }
             }

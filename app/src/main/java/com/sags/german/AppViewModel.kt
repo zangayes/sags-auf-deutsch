@@ -16,6 +16,7 @@ import com.sags.german.ai.ClaudeBackend
 import com.sags.german.ai.Tutor
 import com.sags.german.logic.AzureVoiceConfig
 import com.sags.german.data.Card
+import com.sags.german.data.Categories
 import com.sags.german.data.CardIO
 import com.sags.german.data.Store
 import com.sags.german.logic.ExType
@@ -30,7 +31,7 @@ import com.sags.german.notify.Reminder
 import com.sags.german.update.Updater
 import kotlinx.coroutines.launch
 
-enum class Screen { HOME, PRACTICE, SUMMARY, SETTINGS }
+enum class Screen { HOME, PRACTICE, SUMMARY, SETTINGS, MY_PHRASES }
 enum class Phase { ANSWER, FEEDBACK }
 
 sealed interface AiState {
@@ -156,6 +157,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var requeued = 0
     /** True while reviewing starred sentences (doesn't count as the daily round). */
     var starReview by mutableStateOf(false); private set
+    /** Whether today already counted before the current round started. */
+    private var doneBeforeSession = false
 
     // ----- starred sentences -----
     var starred by mutableStateOf(store.stars()); private set
@@ -184,14 +187,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val hidden = store.hiddenIds
         val byId = (deck + customCards).filter { it.id !in hidden }.associateBy { it.id }
         val now = System.currentTimeMillis()
-        val ids = starred.entries.sortedWith(compareBy({ it.value.nextAt > now }, { it.value.nextAt })).map { it.key }
-        val cards = ids.mapNotNull { byId[it] }.take(20)
-        if (cards.isEmpty()) { message = "No starred sentences yet – tap the star on a hard one."; return }
+        // only the ones that are due – a sentence answered right recently waits for its next turn
+        val due = starred.entries.filter { it.value.nextAt <= now }.sortedBy { it.value.nextAt }.map { it.key }
+        val cards = due.mapNotNull { byId[it] }.take(20)
+        if (cards.isEmpty()) {
+            val next = starred.values.minOfOrNull { it.nextAt }
+            message = if (next == null) "No starred sentences yet – tap the star on a hard one."
+            else "Nothing due right now. Next starred sentence: " +
+                java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm").format(
+                    java.time.Instant.ofEpochMilli(next).atZone(java.time.ZoneId.systemDefault()))
+            return
+        }
         // the reminder asks "How do you say …?", so review the whole sentence (unless Words mode is chosen)
         val reviewMode = when (mode) { Mode.WORDS -> Mode.WORDS; Mode.SPEAK -> Mode.SPEAK; else -> Mode.WRITE }
         items.clear(); items.addAll(cards.map { SessionBuilder.makeItem(it, reviewMode) })
         index = 0; sessionCorrect = 0; sessionTotal = 0; requeued = 0
         starReview = true
+        doneBeforeSession = store.practicedToday()
         resetItemState()
         screen = Screen.PRACTICE
     }
@@ -248,7 +260,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun allCards(): List<Card> {
         val cats = store.categories.ifEmpty { com.sags.german.data.Categories.all.toSet() }
         val hidden = store.hiddenIds
-        return (deck + customCards).filter { it.cat in cats && it.id !in hidden }
+        // the user's own phrases ("mine") are always included
+        return (deck + customCards).filter { (it.cat in cats || it.cat == Categories.MINE) && it.id !in hidden }
     }
 
     fun totalCardCount() = deck.size + customCards.size
@@ -265,6 +278,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         items.clear(); items.addAll(list)
         index = 0; sessionCorrect = 0; sessionTotal = 0; requeued = 0
         starReview = false
+        doneBeforeSession = store.practicedToday()
         resetItemState()
         screen = Screen.PRACTICE
     }
@@ -355,12 +369,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun next() {
+    /** [tooEasy]: "I know this" – counts as correct and the sentence comes back only after months. */
+    fun next(tooEasy: Boolean = false) {
         val item = current ?: return
-        val ok = counted ?: return
-        store.record(item.card.id, ok)
+        val ok = tooEasy || (counted ?: return)
+        // the user's own phrases are gaps they noticed – keep them coming back even when answered right
+        store.record(item.card.id, ok, firstSightKnown = item.card.cat != Categories.MINE, tooEasy = tooEasy)
         if (item.card.id in starred) {
-            com.sags.german.notify.Stars.reviewed(getApplication(), item.card.id, ok)
+            val mastered = com.sags.german.notify.Stars.reviewed(getApplication(), item.card.id, ok || tooEasy)
+            if (mastered) message = "Learned! 3 times right in a row – removed from starred."
             starred = store.stars()
         }
         sessionTotal++
@@ -375,12 +392,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun finish() {
         speaker.stop()
-        summary = if (starReview) {
-            Summary(sessionCorrect, sessionTotal, store.streak, newDay = false, earnedFreeze = false, starReview = true)
-        } else {
-            val r = store.completeDay()
-            Summary(sessionCorrect, sessionTotal, r.streak, r.newDay, r.earnedFreeze)
-        }
+        // a finished round always counts; the day may also have been completed during the round
+        // (reaching the daily goal counts answers anywhere, also in notifications)
+        if (!starReview && !store.practicedToday()) store.completeDay()
+        val newDay = !doneBeforeSession && store.practicedToday()
+        val earned = newDay && store.streak > 0 && store.streak % 7 == 0 && store.freezes > 0
+        summary = Summary(sessionCorrect, sessionTotal, store.streak, newDay, earned, starReview = starReview)
         bump()
         screen = Screen.SUMMARY
     }
@@ -446,10 +463,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Deletes the AI-generated topic sentences (the user's own phrases stay). */
     fun deleteCustomCards() {
-        customCards = emptyList()
-        store.customCardsJson = "[]"
+        customCards = customCards.filter { it.cat == Categories.MINE }
+        store.customCardsJson = CardIO.toJson(customCards)
         bump()
+    }
+
+    // ---------------- "I wanted to say…" ----------------
+
+    sealed interface PhraseState {
+        data object Idle : PhraseState
+        data object Working : PhraseState
+        data class Preview(val card: Card) : PhraseState
+        data class Error(val message: String) : PhraseState
+    }
+
+    var phrase by mutableStateOf<PhraseState>(PhraseState.Idle); private set
+
+    val myPhrases: List<Card> get() = customCards.filter { it.cat == Categories.MINE }.reversed()
+
+    fun makePhrase(wanted: String, situation: String) {
+        if (wanted.isBlank()) return
+        val backend = aiBackend() ?: run { phrase = PhraseState.Error("Set up the AI tutor in Settings first."); return }
+        phrase = PhraseState.Working
+        viewModelScope.launch {
+            phrase = try {
+                PhraseState.Preview(Tutor.phrase(backend, wanted, situation))
+            } catch (e: Exception) {
+                PhraseState.Error(e.message ?: "Something went wrong.")
+            }
+        }
+    }
+
+    fun savePhrase(card: Card) {
+        customCards = customCards + card
+        store.customCardsJson = CardIO.toJson(customCards)
+        phrase = PhraseState.Idle
+        message = "Added. It'll come up in your next rounds and nudges."
+        speaker.prefetch(card.de.first())
+    }
+
+    fun discardPhrase() { phrase = PhraseState.Idle }
+
+    fun deletePhrase(card: Card) {
+        customCards = customCards.filter { it.id != card.id }
+        store.customCardsJson = CardIO.toJson(customCards)
+        if (card.id in starred) { com.sags.german.notify.Stars.unstar(getApplication(), card.id); starred = store.stars() }
     }
 
     fun resetProgress() {

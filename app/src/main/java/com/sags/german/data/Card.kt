@@ -40,26 +40,35 @@ private fun findWord(s: String, w: String): Int {
 }
 
 object Categories {
-    val all = listOf("everyday", "idioms", "work", "colloquial")
+    /** Topics that can be switched on/off in Settings ("mine" = the user's own phrases, always on). */
+    val all = listOf("friends", "errands", "opinions", "idioms", "work")
+    val defaults = setOf("friends", "errands", "opinions")
+    const val MINE = "mine"
+
     fun label(c: String) = when (c) {
-        "everyday" -> "Everyday"
+        "friends" -> "Friends & flatmates"
+        "errands" -> "Errands & appointments"
+        "opinions" -> "Discussions & opinions"
         "idioms" -> "Idioms"
-        "work" -> "Work & opinions"
-        "colloquial" -> "Umgangssprache"
+        "work" -> "Work"
+        MINE -> "My phrases"
         else -> c
     }
     fun short(c: String) = when (c) {
-        "everyday" -> "Everyday"
+        "friends" -> "Friends"
+        "errands" -> "Errands"
+        "opinions" -> "Opinions"
         "idioms" -> "Idioms"
         "work" -> "Work"
-        "colloquial" -> "Casual"
+        MINE -> "Mine"
         else -> c
     }
     fun desc(c: String) = when (c) {
-        "everyday" -> "Small talk, plans, shops, phone calls"
-        "idioms" -> "Redewendungen natives really use"
-        "work" -> "Meetings, emails, agreeing and disagreeing"
-        "colloquial" -> "Particles, slang, casual reactions"
+        "friends" -> "Plans, texting, flatmates, small talk, reactions"
+        "errands" -> "Doctor, offices, landlord, shops, phone calls"
+        "opinions" -> "Explaining, agreeing, disagreeing, telling stories"
+        "idioms" -> "Less common Redewendungen"
+        "work" -> "Meetings, emails, video calls"
         else -> ""
     }
 }

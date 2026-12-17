@@ -12,16 +12,21 @@ no new app release** – just validate, commit and push.
 Card format:
 
 ```json
-{"id":"c53","cat":"colloquial","en":"English prompt","ctx":"optional situation hint",
+{"id":"fr46","cat":"friends","en":"English prompt","ctx":"optional situation hint",
  "de":["most natural German","alternative","alternative"],
  "note":"optional short English note: key phrase or typical learner trap",
  "gap":"Wort","wrong":["three","wrong","options"]}
 ```
 
 Rules:
-- `cat` is one of `everyday`, `idioms`, `work`, `colloquial`. Ids are `e`/`i`/`w`/`c` + next free number.
+- `cat` is one of `friends` (friends, flatmates, texting), `errands` (doctor, offices, landlord, shops, phone),
+  `opinions` (discussing, explaining, telling stories) – the three the user actually needs and on by default –
+  plus `idioms` and `work` (off by default). `mine` = the user's own "I wanted to say" phrases (stored on the phone,
+  never in cards.json). New ids: `fr`/`er`/`op` + next free number; old ids (`e`, `c`, `w`, `i`) keep their numbers.
   **Never change or reuse an existing id** – learning progress is stored per id. Append new cards.
-- The learner is C1: no textbook sentences. Use what natives actually say (particles, idioms, colloquial forms).
+- The learner is C1: no textbook sentences. Use what natives actually say (particles, colloquial forms).
+  **Only phrases he would use at least weekly** in those three areas – he stopped using the app once because the deck
+  was full of rare idioms and formal work phrases.
   Give 2–3 natural variants in `de` – answers are matched against all of them.
 - `gap` must be a whole word in `de[0]`, ideally the idiomatic key word. `wrong` = exactly 3 words that clearly do
   **not** fit (no valid synonyms – check this carefully), ideally typical learner mistakes / false friends.
@@ -64,6 +69,12 @@ opens Android's install confirmation. Ask the user before releasing.
   allowed regions: swedencentral, belgiumcentral,
   italynorth, denmarkeast, austriaeast). Keys are entered in Settings, never in code (the repo is public).
 - `update/Updater` – downloads sentences and app releases from GitHub
-- `notify/` – daily streak reminder (`Reminder`) and starred-sentence reminders (`Stars`: 2 h → 1 d → 3 d → 7 d → 14 d, quiet 22–08), both AlarmManager
+- `notify/` – `Nudges`: quiz notifications at random times inside the user's waking-hours window (no fixed times –
+  his free time varies), answerable in the notification (Show answer → Knew it / Again; Later = 1 h; swiping away =
+  back in 1.5 h). `Stars`: starred sentences 2 h → 1 d → 3 d → 7 d → 14 d, unstarred after 3 correct in a row,
+  shown through the same nudge notification. `Reminder` only hands old alarms over to Nudges. All AlarmManager.
+- Repetition rules (`Store.record`, `SessionBuilder`): a new sentence known on first sight jumps to 7 days,
+  "I know this" to months, reviews take at most a third of a round; the day counts once `dailyGoal` answers are
+  given anywhere (rounds or nudges).
 - `ui/` – Compose screens; paper/notebook style: serif headings, hairlines, line icons in `Icons.kt`, no emoji.
   Light + warm dark theme in `Theme.kt`. Keep layouts symmetric.

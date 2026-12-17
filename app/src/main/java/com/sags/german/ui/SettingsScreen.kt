@@ -61,9 +61,8 @@ fun SettingsScreen(vm: AppViewModel) {
     val context = LocalContext.current
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        s.reminderOn = granted
-        if (!granted) vm.message = "Without the notification permission, reminders can't be shown."
-        vm.syncReminder(); vm.bump()
+        if (!granted) vm.message = "Without the notification permission, nudges can't be shown."
+        com.sags.german.notify.Nudges.schedule(context)
     }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
@@ -111,33 +110,40 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             }
 
-            Group("Reminder") {
-                Panel(padding = 0.dp) {
-                    SwitchRow("Starred sentences", "Remind me at growing intervals (not 22:00–08:00)", s.starReminders) { on ->
-                        s.starReminders = on
-                        com.sags.german.notify.Stars.schedule(context)
-                        vm.bump()
-                    }
-                    Hairline()
-                    SwitchRow("Daily reminder", "Only on days you haven't practised yet", s.reminderOn) { on ->
-                        if (on && Build.VERSION.SDK_INT >= 33 &&
+            Group("Nudges") {
+                Hint("A few short quizzes a day at changing times, answerable right in the notification. 'Later' or swiping one away brings it back after a while.")
+                Segmented(
+                    listOf("off", "few", "normal", "often"), s.nudgeLevel,
+                    label = { when (it) { "off" -> "Off"; "few" -> "Few"; "normal" -> "Normal"; else -> "Often" } },
+                    onSelect = { level ->
+                        if (level != "off" && Build.VERSION.SDK_INT >= 33 &&
                             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                         ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        else { s.reminderOn = on; vm.syncReminder(); vm.bump() }
+                        s.nudgeLevel = level
+                        com.sags.german.notify.Nudges.schedule(context)
+                    },
+                )
+                Hint(when (s.nudgeLevel) { "off" -> "No nudges."; "few" -> "About 2 a day."; "often" -> "About 6 a day."; else -> "About 4 a day." })
+                Panel(padding = 0.dp) {
+                    fun hm(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Only between", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = {
+                            TimePickerDialog(context, { _, h, m ->
+                                s.nudgeFrom = h * 60 + m; com.sags.german.notify.Nudges.schedule(context)
+                            }, s.nudgeFrom / 60, s.nudgeFrom % 60, true).show()
+                        }) { Text(hm(s.nudgeFrom), style = MaterialTheme.typography.titleLarge, color = cs.primary) }
+                        Text("and", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        TextButton(onClick = {
+                            TimePickerDialog(context, { _, h, m ->
+                                s.nudgeUntil = h * 60 + m; com.sags.german.notify.Nudges.schedule(context)
+                            }, s.nudgeUntil / 60, s.nudgeUntil % 60, true).show()
+                        }) { Text(hm(s.nudgeUntil), style = MaterialTheme.typography.titleLarge, color = cs.primary) }
                     }
-                    if (s.reminderOn) {
-                        Hairline()
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                TimePickerDialog(context, { _, h, m ->
-                                    s.reminderHour = h; s.reminderMinute = m; vm.syncReminder(); vm.bump()
-                                }, s.reminderHour, s.reminderMinute, true).show()
-                            }.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Time", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            Text("%02d:%02d".format(s.reminderHour, s.reminderMinute), style = MaterialTheme.typography.titleLarge, color = cs.primary)
-                        }
+                    Hairline()
+                    SwitchRow("Starred sentences", "Bring them back at growing intervals until you know them 3 times in a row", s.starReminders) { on ->
+                        s.starReminders = on
+                        com.sags.german.notify.Stars.schedule(context)
                     }
                 }
             }
@@ -223,7 +229,7 @@ private fun AiSettings(vm: AppViewModel) {
     val s = vm.store
     val cs = MaterialTheme.colorScheme
     val acc = LocalAccents.current
-    var genCat by remember { mutableStateOf("colloquial") }
+    var genCat by remember { mutableStateOf("friends") }
     var confirmDelete by remember { mutableStateOf(false) }
 
     Group("AI tutor (optional)") {

@@ -51,9 +51,11 @@ object Tutor {
 
     suspend fun generate(ai: AiBackend, category: String, count: Int, existing: List<Card>): List<Card> {
         val catDesc = when (category) {
-            "everyday" -> "everyday conversation: small talk, plans, shops, phone calls, neighbours, transport, reactions"
+            "friends" -> "talking with friends and flatmates: making and cancelling plans, texting, WG life, small talk, reactions"
+            "errands" -> "errands and appointments: doctor, pharmacy, Bürgeramt, bank, landlord, shops, post office, phone calls with customer service"
+            "opinions" -> "discussions: giving an opinion, agreeing and disagreeing, explaining something, telling what happened"
             "idioms" -> "German idioms and Redewendungen that natives actually use in conversation"
-            "work" -> "work and opinions: meetings, emails, agreeing/disagreeing politely, hedging, arguing a point"
+            "work" -> "work: meetings, emails, video calls, colleagues"
             else -> "colloquial spoken German (Umgangssprache): particles like halt/eben/doch/mal, slang, casual reactions"
         }
         val system = """
@@ -78,6 +80,32 @@ object Tutor {
         }
         if (out.isEmpty()) throw AiException("The AI didn't return any usable sentences.")
         return out
+    }
+
+    /**
+     * "I wanted to say …": turns something the learner couldn't express in a real conversation
+     * into a practice card with natural spoken German.
+     */
+    suspend fun phrase(ai: AiBackend, wanted: String, situation: String): Card {
+        val system = """
+            You help a C1 German learner who couldn't find the words in a real conversation in Germany.
+            They tell you what they wanted to say – in English, in broken German, or mixed – and maybe the situation.
+            Produce what a native speaker would naturally SAY there: spoken everyday German, in the register the situation needs
+            (casual "du" with friends and flatmates, polite "Sie" at offices, doctors, shops, on the phone). Not textbook German.
+            Reply with ONLY a JSON object, no markdown fences:
+            {"en":"short, natural English version of what they meant (this is the prompt they will practise with)","ctx":"short situation hint, or empty string","de":["most natural German","alternative","alternative"],"note":"one short English tip about the key phrase or a typical learner trap","gap":"ONE key word copied exactly from de[0]","wrong":["3 plausible but wrong single words for the gap"]}
+            The gap word MUST appear as a whole word in de[0]; the wrong words must clearly not fit.
+        """.trimIndent()
+        val user = buildString {
+            appendLine("What I wanted to say: ${wanted.trim()}")
+            if (situation.isNotBlank()) appendLine("Situation: ${situation.trim()}")
+        }
+        val text = ai.complete(system, user, 4000L, longTask = false)
+        val o = extractJsonObject(text) ?: throw AiException("Couldn't read the AI's answer.")
+        o.put("id", "m${System.currentTimeMillis()}")
+        o.put("cat", com.sags.german.data.Categories.MINE)
+        val card = CardIO.parseOne(o, custom = true) ?: throw AiException("The AI didn't return a usable sentence.")
+        return if (card.gap != null && !card.hasGap) card.copy(gap = null, wrong = emptyList()) else card
     }
 
     private fun extractJsonObject(text: String): JSONObject? {

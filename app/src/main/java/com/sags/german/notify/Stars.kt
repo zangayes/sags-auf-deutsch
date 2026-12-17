@@ -26,7 +26,7 @@ import java.time.ZoneId
 /**
  * Starred sentences come back as notifications at growing intervals:
  * 2 h → 1 day → 3 days → 1 week → 2 weeks. A wrong answer starts again at 2 h; an ignored
- * reminder repeats the next day. Nothing is sent between 22:00 and 08:00.
+ * reminder repeats the next day. Only sent inside the nudge window (waking hours from Settings).
  */
 object Stars {
     private const val HOUR = 3_600_000L
@@ -38,24 +38,10 @@ object Stars {
     private const val REQ = 4712
     private const val NOTIF_ID = 2
 
-    private const val QUIET_FROM = 22  // no notifications from 22:00 …
-    private const val QUIET_UNTIL = 8  // … until 08:00 (sent at 09:00 instead)
-
-    /** Moves a time out of the quiet hours to 09:00. */
-    fun outsideQuietHours(millis: Long): Long {
-        val zone = ZoneId.systemDefault()
-        val t = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone)
-        val fixed = when {
-            t.hour >= QUIET_FROM -> t.toLocalDate().plusDays(1).atTime(9, 0)
-            t.hour < QUIET_UNTIL -> t.toLocalDate().atTime(9, 0)
-            else -> return millis
-        }
-        return fixed.atZone(zone).toInstant().toEpochMilli()
-    }
-
     fun star(context: Context, id: String) {
         val now = System.currentTimeMillis()
-        Store(context).setStar(id, Store.Star(0, outsideQuietHours(now + INTERVALS[0])))
+        val store = Store(context)
+        store.setStar(id, Store.Star(0, Nudges.intoWindow(store, now + INTERVALS[0])))
         schedule(context)
     }
 
@@ -64,13 +50,26 @@ object Stars {
         schedule(context)
     }
 
-    /** Called after a starred card was answered in any session. */
-    fun reviewed(context: Context, id: String, correct: Boolean) {
+    /** Correct answers in a row after which a starred sentence counts as learned and is unstarred. */
+    const val LEARNED_AFTER = 3
+
+    /**
+     * Called after a starred card was answered (in the app or in a notification).
+     * Returns true when it was answered right [LEARNED_AFTER] times in a row and got unstarred.
+     */
+    fun reviewed(context: Context, id: String, correct: Boolean): Boolean {
         val store = Store(context)
-        val s = store.stars()[id] ?: return
+        val s = store.stars()[id] ?: return false
+        val streak = if (correct) s.streak + 1 else 0
+        if (streak >= LEARNED_AFTER) {
+            store.setStar(id, null)
+            schedule(context)
+            return true
+        }
         val stage = if (correct) (s.stage + 1).coerceAtMost(INTERVALS.size - 1) else 0
-        store.setStar(id, Store.Star(stage, outsideQuietHours(System.currentTimeMillis() + INTERVALS[stage])))
+        store.setStar(id, Store.Star(stage, Nudges.intoWindow(store, System.currentTimeMillis() + INTERVALS[stage]), streak))
         schedule(context)
+        return false
     }
 
     private fun pending(context: Context): PendingIntent =
@@ -103,54 +102,25 @@ object Stars {
         val now = System.currentTimeMillis()
         val due = store.stars().filter { it.value.nextAt <= now + 60_000L }
         if (due.isNotEmpty() && store.starReminders) {
-            if (outsideQuietHours(now) != now) {
+            if (!Nudges.inWindow(store, now)) {
                 // quiet hours: push everything due to 09:00
-                due.forEach { (id, s) -> store.setStar(id, s.copy(nextAt = outsideQuietHours(now))) }
+                due.forEach { (id, s) -> store.setStar(id, s.copy(nextAt = Nudges.intoWindow(store, now))) }
             } else {
                 val byId = allCards(context).associateBy { it.id }
                 val cards = due.keys.mapNotNull { byId[it] }
-                if (cards.isNotEmpty()) show(context, cards)
+                // same answerable quiz notification as the nudges
+                if (cards.isNotEmpty()) Nudges.showQuiz(context, cards.random(), header = "Starred – weißt du's noch?")
                 // ignored reminders come back tomorrow (answering reschedules them properly)
-                due.forEach { (id, s) -> store.setStar(id, s.copy(nextAt = outsideQuietHours(now + DAY))) }
+                due.forEach { (id, s) -> store.setStar(id, s.copy(nextAt = Nudges.intoWindow(store, now + DAY))) }
             }
         }
         schedule(context)
     }
 
-    private fun show(context: Context, cards: List<Card>) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-        val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Starred sentences", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Reminds you of sentences you starred"
-                }
-            )
-        }
-        val first = cards.first()
-        val more = if (cards.size > 1) "\n+ ${cards.size - 1} more starred sentence${if (cards.size > 2) "s" else ""}" else ""
-        val text = "Wie sagt man: „${first.en}“?$more"
-        val open = PendingIntent.getActivity(
-            context, 1,
-            Intent(context, MainActivity::class.java)
-                .putExtra(EXTRA_REVIEW, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Weißt du's noch?")
-            .setContentText("Wie sagt man: „${first.en}“?")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .build()
-        NotificationManagerCompat.from(context).notify(NOTIF_ID, n)
+    fun cancelNotification(context: Context) {
+        NotificationManagerCompat.from(context).cancel(NOTIF_ID)
+        Nudges.cancel(context)
     }
-
-    fun cancelNotification(context: Context) = NotificationManagerCompat.from(context).cancel(NOTIF_ID)
 }
 
 class StarReceiver : BroadcastReceiver() {

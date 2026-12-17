@@ -509,12 +509,18 @@ private fun BottomBar(vm: AppViewModel, item: Item) {
                 }
                 else -> {
                     val ok = vm.counted == true
-                    if (item.type == ExType.TRANSLATE && vm.ai !is AiState.Loading) {
-                        TextButton(onClick = { vm.override(!ok) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                            Text(
-                                if (ok) "Counts as correct · change" else "Counts as wrong · change",
-                                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
-                            )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (item.type == ExType.TRANSLATE && vm.ai !is AiState.Loading) {
+                            TextButton(onClick = { vm.override(!ok) }, modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (ok) "Counts as correct · change" else "Counts as wrong · change",
+                                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                                )
+                            }
+                        } else Spacer(Modifier.weight(1f))
+                        // already known → don't show it again for months
+                        if (ok) TextButton(onClick = { vm.next(tooEasy = true) }) {
+                            Text("I know this", style = MaterialTheme.typography.bodyMedium, color = cs.primary)
                         }
                     }
                     PrimaryButton(

@@ -29,17 +29,13 @@ object Reminder {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    /** Schedules (or cancels) the next daily reminder according to the settings. */
+    /**
+     * Since 1.6 the fixed-time daily reminder is replaced by flexible nudges ([Nudges]).
+     * This cancels an alarm left over from older versions and plans the next nudge.
+     */
     fun sync(context: Context) {
-        val store = Store(context)
-        val am = context.getSystemService(AlarmManager::class.java)
-        am.cancel(pending(context))
-        if (!store.reminderOn) return
-        val now = LocalDateTime.now()
-        var next = now.withHour(store.reminderHour).withMinute(store.reminderMinute).withSecond(0).withNano(0)
-        if (!next.isAfter(now)) next = next.plusDays(1)
-        val millis = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pending(context))
+        context.getSystemService(AlarmManager::class.java).cancel(pending(context))
+        Nudges.schedule(context)
     }
 
     fun ensureChannel(context: Context) {
@@ -79,10 +75,8 @@ object Reminder {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val store = Store(context)
-        store.refreshStreak()
-        if (!store.practicedToday()) Reminder.show(context)
-        Reminder.sync(context) // schedule tomorrow
+        // alarm from an older version: just switch over to nudges
+        Reminder.sync(context)
     }
 }
 

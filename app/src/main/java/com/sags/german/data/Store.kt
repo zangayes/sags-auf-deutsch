@@ -29,6 +29,8 @@ class Store(context: Context) {
         /** Days until the next review, indexed by box after a correct answer. */
         val INTERVALS = intArrayOf(1, 1, 3, 7, 14, 30, 60, 120)
         const val MAX_FREEZES = 2
+        /** Box a sentence jumps to when it was known on first sight (INTERVALS[3] = 7 days). */
+        const val KNOWN_BOX = 3
         const val DEFAULT_DEPLOYMENT = "gpt-4.1-mini"
 
         fun fixDeployment(raw: String): String {
@@ -44,7 +46,11 @@ class Store(context: Context) {
         set(v) = p.edit().putInt("goal", v).apply()
 
     var categories: Set<String>
-        get() = p.getStringSet("cats", Categories.all.toSet())!!.toSet()
+        get() {
+            val saved = p.getStringSet("cats", null)?.toSet() ?: return Categories.defaults
+            // topics were renamed in 1.6 – old selections fall back to the new defaults
+            return if (saved.any { it !in Categories.all }) Categories.defaults else saved
+        }
         set(v) = p.edit().putStringSet("cats", v).apply()
 
     var reminderOn: Boolean
@@ -58,6 +64,26 @@ class Store(context: Context) {
     var reminderMinute: Int
         get() = p.getInt("rem_m", 0)
         set(v) = p.edit().putInt("rem_m", v).apply()
+
+    // ---------- Nudges (quiz notifications at flexible times) ----------
+    /** "off", "few" (2/day), "normal" (4/day) or "often" (6/day). */
+    var nudgeLevel: String
+        get() = p.getString("nudge_level", "normal") ?: "normal"
+        set(v) = p.edit().putString("nudge_level", v).apply()
+
+    /** Waking-hours window for nudges, in minutes after midnight. */
+    var nudgeFrom: Int
+        get() = p.getInt("nudge_from", 9 * 60)
+        set(v) = p.edit().putInt("nudge_from", v).apply()
+
+    var nudgeUntil: Int
+        get() = p.getInt("nudge_until", 22 * 60)
+        set(v) = p.edit().putInt("nudge_until", v).apply()
+
+    val nudgesToday: Int
+        get() = if (p.getLong("nudge_day", -1) == today()) p.getInt("nudge_count", 0) else 0
+
+    fun countNudge() = p.edit().putLong("nudge_day", today()).putInt("nudge_count", nudgesToday + 1).apply()
 
     var autoSpeak: Boolean
         get() = p.getBoolean("auto_speak", true)
@@ -227,12 +253,23 @@ class Store(context: Context) {
         return map
     }
 
-    fun record(cardId: String, correct: Boolean) {
+    /**
+     * Saves an answer. [firstSightKnown]: a new sentence answered correctly on first sight is
+     * clearly known already, so it skips ahead to a 1-week interval instead of returning tomorrow.
+     * [tooEasy]: the user said "I know this" – it comes back only after a couple of months.
+     * Reaching the daily goal (answers anywhere, also in notifications) completes the day.
+     */
+    fun record(cardId: String, correct: Boolean, firstSightKnown: Boolean = true, tooEasy: Boolean = false) {
         val map = srs() as MutableMap
         val t = today()
         val old = map[cardId]
-        val newBox = if (correct) ((old?.box ?: 0) + 1).coerceAtMost(INTERVALS.size - 1) else 0
-        val due = if (correct) t + INTERVALS[newBox] else t + 1
+        val newBox = when {
+            tooEasy -> INTERVALS.size - 2
+            !correct -> 0
+            old == null && firstSightKnown -> KNOWN_BOX
+            else -> ((old?.box ?: 0) + 1).coerceAtMost(INTERVALS.size - 1)
+        }
+        val due = if (correct || tooEasy) t + INTERVALS[newBox] else t + 1
         map[cardId] = Srs(newBox, due)
         val o = JSONObject()
         map.forEach { (k, v) -> o.put(k, "${v.box},${v.due}") }
@@ -244,6 +281,7 @@ class Store(context: Context) {
             .putInt("total", totalAnswered + 1)
             .putInt("total_ok", totalCorrect + if (correct) 1 else 0)
             .apply()
+        if (countToday >= dailyGoal && lastDay != t) completeDay()
     }
 
     // ---------- Removed sentences (the user didn't like them) ----------
@@ -255,7 +293,8 @@ class Store(context: Context) {
 
     // ---------- Starred cards (reminder notifications) ----------
     /** stage = index into the reminder intervals, nextAt = epoch millis of the next reminder. */
-    data class Star(val stage: Int, val nextAt: Long)
+    /** [streak] = correct answers in a row; at 3 the star is removed ("learned"). */
+    data class Star(val stage: Int, val nextAt: Long, val streak: Int = 0)
 
     var starReminders: Boolean
         get() = p.getBoolean("star_reminders", true)
@@ -266,7 +305,7 @@ class Store(context: Context) {
         val o = JSONObject(raw)
         return o.keys().asSequence().mapNotNull { k ->
             val parts = o.getString(k).split(",")
-            if (parts.size == 2) k to Star(parts[0].toInt(), parts[1].toLong()) else null
+            if (parts.size >= 2) k to Star(parts[0].toInt(), parts[1].toLong(), parts.getOrNull(2)?.toIntOrNull() ?: 0) else null
         }.toMap()
     }
 
@@ -274,7 +313,7 @@ class Store(context: Context) {
         val m = stars().toMutableMap()
         if (star == null) m.remove(id) else m[id] = star
         val o = JSONObject()
-        m.forEach { (k, v) -> o.put(k, "${v.stage},${v.nextAt}") }
+        m.forEach { (k, v) -> o.put(k, "${v.stage},${v.nextAt},${v.streak}") }
         p.edit().putString("stars", o.toString()).apply()
     }
 

@@ -30,7 +30,8 @@ object SessionBuilder {
 
         val due = pool.filter { srs[it.id]?.let { s -> s.due <= today } == true }
             .sortedBy { srs[it.id]!!.due }
-            .take((size * 0.6).toInt().coerceAtLeast(1))
+            // reviews take at most a third of a round, so most of it is new material
+            .take((size * 0.35).toInt().coerceAtLeast(1))
         val chosen = LinkedHashSet<Card>(due)
 
         // New cards: built-in ones in a shuffled order, AI-generated ones first since you asked for them.

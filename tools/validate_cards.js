@@ -5,7 +5,7 @@ const path = process.argv[2] || 'app/src/main/assets/cards.json';
 let cards;
 try { cards = JSON.parse(fs.readFileSync(path, 'utf8')); }
 catch (e) { console.error('Invalid JSON:', e.message); process.exit(1); }
-const CATS = ['everyday', 'idioms', 'work', 'colloquial'];
+const CATS = ['friends', 'errands', 'opinions', 'idioms', 'work', 'mine'];
 const ids = new Set(); const byCat = {}; const problems = [];
 const wholeWord = (s, w) => {
   let i = s.indexOf(w);
